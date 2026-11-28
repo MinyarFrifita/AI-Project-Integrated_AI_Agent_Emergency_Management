@@ -1,0 +1,47 @@
+{
+  "target_precision_on_validation": 0.85,
+  "ML": {
+    "Critical": {
+      "chosen": {
+        "tau": 0.75,
+        "precision": 0.8879310344827587,
+        "recall": 0.7803030303030303,
+        "alerts": 116
+      },
+      "validation_at_chosen": {
+        "tau": 0.75,
+        "precision": 0.860248447204969,
+        "recall": 0.6739659367396593,
+        "alerts": 322
+      },
+      "default_0.80_on_test": {
+        "tau": 0.8,
+        "precision": 0.8981481481481481,
+        "recall": 0.7348484848484849,
+        "alerts": 108
+      }
+    }
+  },
+  "DL": {
+    "Critical": {
+      "chosen": {
+        "tau": 0.7,
+        "precision": 0.8,
+        "recall": 0.49122807017543857,
+        "alerts": 70
+      },
+      "validation_at_chosen": {
+        "tau": 0.7,
+        "precision": 0.8536585365853658,
+        "recall": 0.6140350877192983,
+        "alerts": 82
+      },
+      "default_0.80_on_test": {
+        "tau": 0.8,
+        "precision": 0.825,
+        "recall": 0.2894736842105263,
+        "alerts": 40
+      }
+    }
+  }
+}
