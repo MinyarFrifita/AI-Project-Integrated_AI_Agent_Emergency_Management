@@ -1,0 +1,480 @@
+% =====================================================================
+%  Integrated Intelligent Agent for Emergency Management - Technical Report
+%  Compile: pdflatex main.tex  (twice for table of contents)
+%  Passages in red [Mn : ...] are to be completed by the indicated member.
+%  IMPORTANT: all metrics must come from YOUR own measurements.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{float}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{fancyhdr}
+
+\definecolor{insatred}{RGB}{200,30,30}
+\definecolor{insatblue}{RGB}{20,60,150}
+
+% Passage to complete: \todo{M2}{describe the model}
+\newcommand{\todo}[2]{\textcolor{red}{\textbf{[#1 : #2]}}}
+
+% Value to replace with a measurement
+\newcommand{\mesure}{\textcolor{red}{\textbf{\dots}}}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  frame=single,
+  backgroundcolor=\color{gray!8},
+  columns=fullflexible,
+  keepspaces=true
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{\small Integrated Intelligent Agent for Emergency Management}
+\rhead{\small GL4 Artificial Intelligence Project -- INSAT}
+\cfoot{\thepage}
+
+\setlength{\parskip}{0.5em}
+\setlength{\emergencystretch}{2em}
+\setlength{\parindent}{0pt}
+\renewcommand{\arraystretch}{1.15}
+
+\begin{document}
+
+% ---------------------------------------------------------------------
+%  TITLE PAGE
+% ---------------------------------------------------------------------
+\begin{titlepage}
+\centering
+{\small Tunisian Republic\\
+Ministry of Higher Education and Scientific Research\\
+University of Carthage\\
+\textbf{National Institute of Applied Sciences and Technology (INSAT)}}
+
+\vspace{2.5cm}
+{\Large\bfseries\color{insatred} ARTIFICIAL INTELLIGENCE PROJECT (GL4)}\\[0.6cm]
+{\Huge\bfseries\color{insatblue} Integrated Intelligent Agent\\for Emergency Management}\\[0.5cm]
+{\Large Cooperative Multi-Technique AI Decision-Support Prototype}\\[0.3cm]
+{\large Knowledge Representation, Logical Reasoning, Machine Learning, Deep Learning, Heuristic Search, and STRIPS Planning}
+
+\vspace{1.8cm}
+{\large\bfseries Technical Report}
+
+\vspace{1.3cm}
+\begin{tabular}{ll}
+\toprule
+\textbf{Member} & \textbf{Assigned Role \& Blocks}\\
+\midrule
+\textbf{M1 -- Frifita Minyar} & Knowledge Representation \& Logical Reasoning (Blocks 1 \& 2)\\
+\todo{M2}{Full Name} & Machine Learning \& Deep Learning (Block 3)\\
+\todo{M3}{Full Name} & Heuristic Search \& STRIPS Planning (Blocks 4 \& 5)\\
+\todo{M4}{Full Name} & System Integration, Dynamic Environment \& Interface (Block 6)\\
+\bottomrule
+\end{tabular}
+
+\vfill
+{\large Submission Date: December 1\textsuperscript{st}, 2026}\\[0.3cm]
+Academic Year 2026--2027
+\end{titlepage}
+
+\begin{abstract}
+\noindent
+We design and implement an integrated intelligent agent that assists decision-making in a simulated hospital emergency department. Rather than treating Artificial Intelligence techniques as isolated exercises, the system demonstrates how symbolic and sub-symbolic methods cooperate within a single rational agent: First-Order Logic (FOL) knowledge representation and provenance tracking (\textbf{Block~1}), Robinson unification, forward chaining, and resolution refutation (\textbf{Block~2}), tabular Machine Learning and temporal Deep Learning risk prediction (\textbf{Block~3}), Uniform Cost Search and $A^*$ resource allocation (\textbf{Block~4}), STRIPS action planning (\textbf{Block~5}), and dynamic re-planning when the environment changes (\textbf{Block~6}). The system is strictly an educational simulation and decision-support prototype; it does not provide real medical diagnoses or treatments and does not use a Large Language Model (LLM).\\[0.3em]
+\todo{M4}{complete this abstract with the key end-to-end experimental results once all blocks are integrated.}
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% =====================================================================
+\section{Introduction and Problem Statement}
+% =====================================================================
+\subsection{Context}
+In a hospital emergency department, patients arrive continuously with varying symptoms, vital signs, and temporal clinical evolutions. Limited resources---such as doctors with specific specialties, emergency beds (ER), Intensive Care Unit (ICU) beds, nurses, and medical equipment---must be allocated rapidly and without conflicts.
+
+\subsection{Core Problem}
+\begin{quote}
+\emph{How can distinct Artificial Intelligence techniques (Knowledge Representation, Logical Reasoning, Machine Learning, Deep Learning, Search, and Planning) cooperate within a single intelligent agent to make valid, optimal, and adaptive decisions in a complex and dynamic emergency environment?}
+\end{quote}
+
+\textbf{Guiding Principle.} No single AI component decides alone. Machine Learning and Deep Learning provide statistical evidence from patient data; the Knowledge Base and Reasoning Engine interpret this evidence with formal medical rules; Search selects an optimal conflict-free resource allocation; Planning generates a valid ordered action sequence; and the Agent continuously monitors the environment to re-plan whenever conditions change.
+
+\subsection{Motivation and Scope}
+\todo{M4}{summarize why this emergency-triage case study is suited for multi-technique AI cooperation and state the educational simulation disclaimer.}
+
+\subsection{Report Organization}
+This report is structured around the six project blocks: Knowledge Representation (Section~\ref{sec:block1}), Logical Reasoning (Section~\ref{sec:block2}), System Architecture and Public Contracts (Section~\ref{sec:archi}), Machine Learning and Deep Learning (Section~\ref{sec:block3}), Search and Resource Allocation (Section~\ref{sec:block4}), STRIPS Planning (Section~\ref{sec:block5}), Complete Integration and Dynamic Scenarios (Section~\ref{sec:block6}), and Limitations and Conclusion (Sections~\ref{sec:limits}--\ref{sec:conclusion}).
+
+% =====================================================================
+\section{Block 1: Knowledge Representation and Environment (M1)}\label{sec:block1}
+% =====================================================================
+\textbf{Main Question:} \emph{What does the intelligent agent know about its environment, and how can this environment be represented computationally?}
+
+Implemented in \texttt{src/knowledge\_base.py} using only the Python~3.10+ standard library, Block~1 defines the shared semantic layer used by all other modules.
+
+\subsection{Domain Entities and Enumerations}
+The emergency department is modeled using strongly typed Python \texttt{dataclass} entities and domain enumerations (\texttt{Severity}, \texttt{BedType}, \texttt{EquipmentType}, \texttt{PatientStatus}):
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\textbf{Entity} & \textbf{Attributes \& Role}\\
+\midrule
+\texttt{Patient} & \texttt{patient\_id}, \texttt{name}, \texttt{age}, \texttt{heart\_rate}, \texttt{blood\_pressure} $(sys, dia)$, \texttt{oxygen\_saturation} ($\text{SpO}_2$), \texttt{temperature}, \texttt{respiratory\_rate}, \texttt{symptoms}, \texttt{severity}, \texttt{status}, \texttt{assigned\_doctor}, \texttt{assigned\_bed}, \texttt{arrival\_time}.\\
+\texttt{Doctor} & \texttt{doctor\_id}, \texttt{name}, \texttt{specialty} (e.g., \texttt{Cardiology}, \texttt{GeneralMedicine}), \texttt{available}, \texttt{assigned\_patients}.\\
+\texttt{Nurse} & \texttt{nurse\_id}, \texttt{name}, \texttt{department}, \texttt{available}, \texttt{assigned\_patients}.\\
+\texttt{Bed} & \texttt{bed\_id}, \texttt{bed\_type} (\texttt{EMERGENCY} or \texttt{ICU}), \texttt{available}, \texttt{assigned\_patient}.\\
+\texttt{Equipment} & \texttt{equipment\_id}, \texttt{equipment\_type} (\texttt{VENTILATOR}, \texttt{DEFIBRILLATOR}, \texttt{MONITOR}, etc.), \texttt{available}, \texttt{location}.\\
+\bottomrule
+\end{tabularx}
+\caption{Hospital entities modeled in \texttt{src/knowledge\_base.py}.}
+\end{table}
+
+\subsection{Formal Agent Objectives (\texttt{AGENT\_OBJECTIVES})}
+To guide downstream Search (Block~4) and Planning (Block~5), five formal objectives are explicitly encoded in \texttt{AGENT\_OBJECTIVES}:
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{clX}
+\toprule
+\textbf{Priority} & \textbf{Objective ID} & \textbf{Definition}\\
+\midrule
+1 & \texttt{OBJ\_1\_CRITICAL\_PRIORITY} & Treat patients with \texttt{CriticalRisk} or \texttt{HighRisk} in absolute priority.\\
+2 & \texttt{OBJ\_2\_SATISFY\_REQUIREMENTS} & Allocate resources matching derived needs (ICU, ER bed, specialist).\\
+3 & \texttt{OBJ\_3\_MINIMIZE\_WAIT} & Reduce waiting time weighted by clinical severity.\\
+4 & \texttt{OBJ\_4\_NO\_CONFLICT} & Ensure no doctor or bed is simultaneously assigned to multiple patients.\\
+5 & \texttt{OBJ\_5\_EFFICIENT\_USAGE} & Avoid wasting scarce resources (e.g., reserve ICU beds for critical cases).\\
+\bottomrule
+\end{tabularx}
+\caption{Formal agent objectives defined in Block~1.}
+\end{table}
+
+\subsection{First-Order Logic Facts and Provenance (\texttt{Fact} \& \texttt{KnowledgeBase})}
+Every piece of knowledge is stored as an immutable, hashable predicate \texttt{Fact(predicate, *args)} (using \texttt{@dataclass(frozen=True)}), enabling $O(1)$ membership checks in a Python \texttt{set}. To accelerate filtered queries, \texttt{KnowledgeBase} maintains a secondary index \texttt{\_index: Dict[str, Set[Fact]]} mapping each predicate name to its facts.
+
+Crucially, because the agent operates in a dynamic environment where ML/DL predictions and derived rules can become stale when vitals change, \texttt{KnowledgeBase} tracks the \textbf{provenance} of every fact in \texttt{\_sources: Dict[Fact, str]}:
+\begin{itemize}
+  \item \texttt{source="user"}: raw observations entered via form or JSON;
+  \item \texttt{source="ML"} / \texttt{source="DL"}: statistical predictions injected by Block~3;
+  \item \texttt{source="rule"}: conclusions automatically derived by Block~2.
+\end{itemize}
+When new measurements arrive, \texttt{retract\_by\_source("rule")} and \texttt{retract(...)} cleanly remove outdated conclusions before re-running inference, ensuring no manual or stale conclusions remain.
+
+\subsection{Entity-to-Facts Conversion and Clinical Thresholds}
+The function \texttt{entity\_to\_facts(entity)} translates each entity into atomic FOL predicates (\texttt{Patient(P1)}, \texttt{Age(P1, 72)}, \texttt{SystolicBP(P1, 85)}, \texttt{HasSymptom(P1, ChestPain)}, \texttt{PatientWaiting(P1)}, \texttt{Doctor(D1)}, \texttt{Specialty(D1, Cardiology)}, \texttt{Available(D1)}, etc.). It also emits clinical threshold predicates used directly by Block~2 rules:
+\begin{itemize}
+  \item \texttt{LowBloodPressure(id)} if systolic BP $< 90\text{ mmHg}$;
+  \item \texttt{HighHeartRate(id)} if heart rate $> 100\text{ bpm}$;
+  \item \texttt{LowOxygen(id)} if $\text{SpO}_2 < 92\%$;
+  \item \texttt{HighFever(id)} if temperature $> 38.5^\circ\text{C}$;
+  \item \texttt{HighRespiratoryRate(id)} if respiratory rate $> 24\text{ /min}$.
+\end{itemize}
+
+\subsection{Mutable State (\texttt{EnvironmentState}) and JSON Interface (\texttt{load\_environment})}
+\texttt{EnvironmentState} maintains live registries of all entities and active assignments (\texttt{patient\_doctor\_assignments}, \texttt{patient\_bed\_assignments}, \texttt{patient\_nurse\_assignments}). It supports:
+\begin{itemize}
+  \item \textbf{Dynamic updates:} \texttt{assign\_doctor\_to\_patient}, \texttt{assign\_bed\_to\_patient}, \texttt{discharge\_patient} (releases all assigned resources), \texttt{mark\_unavailable}, and \texttt{mark\_available};
+  \item \textbf{KB synchronization:} \texttt{update\_state(kb)} regenerates all KB facts from the live environment;
+  \item \textbf{Search isolation:} \texttt{clone()} / \texttt{deep\_copy()} uses \texttt{copy.deepcopy(self)} so Block~4 (UCS/$A^*$) can explore hypothetical allocations without mutating the real hospital state;
+  \item \textbf{Structured JSON loader:} \texttt{load\_environment(json\_input)} parses JSON strings, files, or dictionaries (including nested \texttt{vitals} and \texttt{type: "ICU"|"ER"}) into an \texttt{(EnvironmentState, KnowledgeBase)} tuple.
+\end{itemize}
+
+% =====================================================================
+\section{Block 2: Logical Reasoning, Unification and Resolution (M1)}\label{sec:block2}
+% =====================================================================
+\textbf{Main Question:} \emph{What can the intelligent agent logically conclude from the knowledge currently available to it?}
+
+Implemented in \texttt{src/reasoning\_engine.py}, Block~2 builds a complete First-Order Logic inference engine on top of Block~1.
+
+\subsection{FOL Terms and Robinson's Unification Algorithm}
+Terms are represented by the immutable \texttt{Term(name, args)} dataclass:
+\begin{itemize}
+  \item \textbf{Variable:} name prefixed with \texttt{?} and no arguments (e.g., \texttt{var("x")} $\rightarrow$ \texttt{?x});
+  \item \textbf{Constant:} ground symbol with no arguments (e.g., \texttt{const("P1")});
+  \item \textbf{Compound predicate:} functor with sub-terms (e.g., \texttt{pred("RequiresSpecialist", var("x"), const("Cardiology"))}).
+\end{itemize}
+
+The function \texttt{unify(term1, term2, subst)} implements \textbf{Robinson's unification algorithm} to compute the Most General Unifier (MGU), including transitive substitution via \texttt{apply\_substitution} and cycle prevention via \texttt{\_occurs\_check} (rejecting infinite terms such as $?x = f(?x)$).
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{llX}
+\toprule
+\textbf{Term 1} & \textbf{Term 2} & \textbf{MGU Result}\\
+\midrule
+\texttt{RequiresSpecialist(?x, Cardiology)} & \texttt{RequiresSpecialist(P1, Cardiology)} & \texttt{\{'?x': P1\}}\\
+\texttt{P(?x, f(?y))} & \texttt{P(A, f(B))} & \texttt{\{'?x': A, '?y': B\}}\\
+\texttt{Risk(?x, ?x)} & \texttt{Risk(P1, P1)} & \texttt{\{'?x': P1\}}\\
+\texttt{Risk(?x, ?x)} & \texttt{Risk(P1, P2)} & \texttt{None} (conflicting bindings)\\
+\texttt{P(?x)} & \texttt{Q(?x)} & \texttt{None} (different functors)\\
+\bottomrule
+\end{tabularx}
+\caption{Examples of Robinson's unification verified in \texttt{reasoning\_engine.py}.}
+\end{table}
+
+\subsection{Medical Rule Base and Built-in Comparisons (\texttt{GE}, \texttt{LT})}
+The engine loads 22 production rules (\texttt{get\_medical\_rules()}) organized into four categories, and natively evaluates numeric comparisons \texttt{GE(a, b)} ($a \ge b$) and \texttt{LT(a, b)} ($a < b$) inside \texttt{\_eval\_comparison}:
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{lX}
+\toprule
+\textbf{Rule ID} & \textbf{Logical Formula}\\
+\midrule
+\texttt{R1\_BP\_LT90} & $\text{SystolicBP}(x, v) \land \text{LT}(v, 90) \rightarrow \text{LowBloodPressure}(x)$\\
+\texttt{R1\_ChestPain\_LowBP} & $\text{HasSymptom}(x, \text{ChestPain}) \land \text{LowBloodPressure}(x) \rightarrow \text{HighRisk}(x)$\\
+\texttt{R2\_ChestPain\_HighHR} & $\text{HasSymptom}(x, \text{ChestPain}) \land \text{HighHeartRate}(x) \rightarrow \text{HighRisk}(x)$\\
+\texttt{R3b\_ShortnessOfBreath\_LowO2} & $\text{HasSymptom}(x, \text{ShortnessOfBreath}) \land \text{LowOxygen}(x) \rightarrow \text{CriticalRisk}(x)$\\
+\texttt{R7\_HighRisk\_UrgentEval} & $\text{HighRisk}(x) \rightarrow \text{RequiresUrgentEvaluation}(x)$\\
+\texttt{R8\_Critical\_ICU} & $\text{CriticalRisk}(x) \rightarrow \text{RequiresICU}(x)$\\
+\texttt{R10} / \texttt{R11c} & $\text{DL\_Risk}(x, \text{Critical}, p) \land \text{GE}(p, 0.80) \rightarrow \text{CriticalRisk}(x)$ (ML/DL integration)\\
+\texttt{R13}--\texttt{R16}, \texttt{R20} & Symptom $\rightarrow \text{NeedsSpecialty}(x, \text{Cardiology}|\text{Surgery}|\text{Pulmonology}|\text{Neurology})$\\
+\texttt{R17\_SpecialtyMatch} & $\text{NeedsSpecialty}(x, s) \land \text{Specialty}(d, s) \land \text{Available}(d) \rightarrow \text{CanAssign}(d, x)$\\
+\bottomrule
+\end{tabularx}
+\caption{Core medical triage rules implemented in \texttt{src/reasoning\_engine.py}.}
+\end{table}
+
+\subsection{Forward Chaining and Observed Inference Trace}
+\texttt{InferenceEngine.forward\_chain(facts)} applies all rules iteratively until a fixed point is reached, recording every firing step in an \texttt{InferenceStep} trace. The public wrapper \texttt{forward\_chain(kb)} also inserts each newly derived fact back into \texttt{KnowledgeBase} with \texttt{source="rule"}.
+
+Running the reference patient \texttt{P1} (72 years old, \texttt{HR=125}, \texttt{SBP=85}, $\text{SpO}_2=88\%$, symptoms \texttt{[ChestPain, ShortnessOfBreath]}, and \texttt{DL\_Risk(P1, Critical, 0.91)} from Block~3) produces the following observed trace:
+
+\begin{lstlisting}
+[forward] R1_ChestPain_LowBP: {?x=P1} |- HighRisk(P1)
+[forward] R2_ChestPain_HighHR: {?x=P1} |- HighRisk(P1)
+[forward] R3b_ShortnessOfBreath_LowO2: {?x=P1} |- CriticalRisk(P1)
+[forward] R11b_DL_CriticalRisk_Direct: {?x=P1, ?p=0.91} |- CriticalRisk(P1)
+[forward] R11c_DL_CriticalRisk_GE: {?x=P1, ?p=0.91} |- CriticalRisk(P1)
+[forward] R13_ChestPain_Cardiology: {?x=P1} |- NeedsSpecialty(P1, Cardiology)
+[forward] R7_HighRisk_UrgentEval: {?x=P1} |- RequiresUrgentEvaluation(P1)
+[forward] R8_Critical_ICU: {?x=P1} |- RequiresICU(P1)
+[forward] R9_Critical_UrgentEval: {?x=P1} |- RequiresUrgentEvaluation(P1)
+[forward] R17_SpecialtyMatch: {?x=P1, ?s=Cardiology, ?d=D1} |- CanAssign(D1, P1)
+\end{lstlisting}
+
+\subsection{Backward Chaining, Resolution Refutation, and \texttt{get\_requirements(kb)}}
+To formally prove a goal rather than returning a bare boolean, \texttt{resolve(kb, query)} negates the query (\texttt{NEGATE\_QUERY}) and recursively resolves it against rules (with variable renaming \texttt{\_rename\_variables} to prevent variable capture) and facts until the empty clause $\square$ (\texttt{EMPTY\_CLAUSE}) is derived. For \texttt{resolve(kb, "RequiresICU(P1)")}:
+\begin{lstlisting}
+Query: RequiresICU(P1) -> PROVED
+  [resolution] NEGATE_QUERY: {} |- NOT(RequiresICU(P1))
+  [resolution] RESOLVE_FACT: {} |- RequiresICU(P1)
+  [resolution] EMPTY_CLAUSE: {} |- []
+\end{lstlisting}
+
+Finally, \texttt{get\_requirements(kb)} bridges M1 and M3 by synthesizing derived facts into a structured dictionary per patient. For \texttt{P1}, it outputs:
+\texttt{\{'icu': True, 'er\_bed': False, 'exam\_room': False, 'urgent\_evaluation': True, 'specialist': 'Cardiology', 'priority': 1, 'risk\_level': 'Critical'\}}.
+
+\subsection{M1 Unit Verification (\texttt{tests.py})}
+All 6 unit tests in \texttt{tests.py} covering \texttt{KnowledgeBase} provenance, \texttt{EnvironmentState.clone()} isolation, \texttt{load\_environment(json)}, Robinson unification, forward chaining with \texttt{GE}/\texttt{LT}, \texttt{get\_requirements(kb)}, and resolution refutation pass in $0.04\text{ s}$ (\texttt{Ran 6 tests in 0.044s - OK}).
+
+% =====================================================================
+\section{System Architecture and Public Contracts}\label{sec:archi}
+% =====================================================================
+\subsection{Cooperation Pipeline}
+Figure~\ref{fig:archi} illustrates the closed-loop cooperation between all six blocks of the integrated agent.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=1.35cm and 0.75cm,
+  box/.style={draw, rounded corners, thick, minimum width=2.95cm, minimum height=1.25cm, align=center, font=\footnotesize},
+  arr/.style={-{Stealth[length=2.2mm]}, thick}
+]
+% Row 1: left -> right
+\node[box, fill=purple!10] (UI) {\textbf{1. Interface / JSON}\\(M4)};
+\node[box, right=of UI, fill=blue!10] (KB) {\textbf{2. Block 1: KB \& Env}\\(M1)};
+\node[box, right=of KB, fill=green!10] (ML) {\textbf{3. Block 3: ML \& DL}\\(M2)};
+\node[box, right=of ML, fill=blue!10] (RE) {\textbf{4. Block 2: Reasoning}\\(M1)};
+
+% Row 2: right -> left
+\node[box, below=of RE, fill=orange!12] (SR) {\textbf{5. Block 4: UCS / A*}\\(M3)};
+\node[box, left=of SR, fill=orange!12] (PL) {\textbf{6. Block 5: Planning}\\(M3)};
+\node[box, left=of PL, fill=purple!10] (EX) {\textbf{7. Execution}\\(M4)};
+\node[box, left=of EX, fill=purple!10] (DT) {\textbf{8. Change Detection}\\(M4)};
+
+% Forward pipeline arrows
+\draw[arr] (UI) -- (KB);
+\draw[arr] (KB) -- (ML);
+\draw[arr] (ML) -- (RE);
+\draw[arr] (RE) -- (SR);
+\draw[arr] (SR) -- (PL);
+\draw[arr] (PL) -- (EX);
+\draw[arr] (EX) -- (DT);
+
+% Clean feedback arrow (no overlap)
+\draw[arr, insatred, dashed] (DT.north) -- ++(0,0.48) -| node[pos=0.25, above, font=\scriptsize\color{insatred}]{change $\rightarrow$ re-run cycle} (KB.south);
+\end{tikzpicture}
+\caption{Cooperative pipeline of the Integrated Intelligent Agent.}\label{fig:archi}
+\end{figure}
+
+\subsection{Shared Public Contract}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{llX}
+\toprule
+\textbf{Member} & \textbf{Function} & \textbf{Input $\rightarrow$ Output}\\
+\midrule
+M1 & \texttt{KB.add\_fact}, \texttt{KB.retract}, \texttt{load\_environment} & structured data $\rightarrow$ FOL facts with provenance\\
+M1 & \texttt{unify}, \texttt{forward\_chain}, \texttt{resolve} & KB $\rightarrow$ MGU / derived facts + trace / proof + trace\\
+M1 & \texttt{get\_requirements(kb)} & KB $\rightarrow$ patient requirements (\texttt{icu}, \texttt{er\_bed}, \texttt{specialist}, \texttt{priority})\\
+M2 & \texttt{predict\_ml(features)}, \texttt{predict\_dl(history)} & vitals / sequence $\rightarrow$ \texttt{(label, probability)}\\
+M3 & \texttt{search(req, res, algo='ucs'|'astar')} & requirements $\rightarrow$ allocation, cost, explored nodes, time\\
+M3 & \texttt{plan(state, alloc)}, \texttt{validate\_plan(state, plan)} & allocation $\rightarrow$ ordered actions, validity\\
+M4 & \texttt{Agent.perceive}, \texttt{Agent.decide}, \texttt{Agent.run\_scenario} & events $\rightarrow$ versioned decision + full trace\\
+\bottomrule
+\end{tabularx}
+\caption{Public contract shared across the four team members.}
+\end{table}
+
+% =====================================================================
+\section{Block 3: Machine Learning and Deep Learning (M2)}\label{sec:block3}
+% =====================================================================
+\textbf{Main Question:} \emph{What useful information can the intelligent agent learn automatically from patient data, and how can this learned information become part of its reasoning process?}
+
+\subsection{Tabular Machine Learning (\texttt{predict\_ml})}
+\todo{M2}{describe the dataset (\texttt{data/ml\_patients.csv}), preprocessing, train/test split by patient, models compared (Logistic Regression, Decision Tree, Random Forest, etc.), and justify the selected model.}
+
+\subsection{Temporal Deep Learning (\texttt{predict\_dl})}
+\todo{M2}{describe the sequential dataset (\texttt{data/dl\_sequences.npz}, time steps $t_1 \dots t_5$), LSTM/GRU architecture, and explain the complementary roles of ML (current snapshot) vs. DL (temporal deterioration).}
+
+\subsection{Evaluation Metrics and Limitations}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Model} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score}\\
+\midrule
+\todo{M2}{ML Model} & \mesure & \mesure & \mesure & \mesure\\
+\todo{M2}{DL Model (LSTM/GRU)} & \mesure & \mesure & \mesure & \mesure\\
+\bottomrule
+\end{tabular}
+\caption{Test-set performance of ML and DL models.}
+\end{table}
+\todo{M2}{insert confusion matrices, discuss noise injection, overfitting, class imbalance, and how \texttt{ML\_Risk} / \texttt{DL\_Risk} are injected into M1's KB via \texttt{m2\_bridge.py}.}
+
+% =====================================================================
+\section{Block 4: Search and Intelligent Resource Allocation (M3)}\label{sec:block4}
+% =====================================================================
+\textbf{Main Question:} \emph{Given the current knowledge, patient priorities, constraints, and available resources, which valid resource allocation should the intelligent agent select?}
+
+\subsection{State-Space Formulation}
+\todo{M3}{define initial state, state representation, actions (\texttt{AssignDoctor}, \texttt{ReserveICU}), transition model, goal test (all critical patients served, no double assignment), and cost function $g(n)$.}
+
+\subsection{Uniform Cost Search vs. $A^*$ and Admissible Heuristic}
+\todo{M3}{define and justify the admissible heuristic $h(n)$ used in $f(n) = g(n) + h(n)$ and compare UCS vs. $A^*$ quantitatively.}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Strategy} & \textbf{Solution Cost} & \textbf{Explored Nodes} & \textbf{Execution Time (ms)} & \textbf{Valid Allocation}\\
+\midrule
+Uniform Cost Search (UCS) & \mesure & \mesure & \mesure & \mesure\\
+$A^*$ Search & \mesure & \mesure & \mesure & \mesure\\
+\bottomrule
+\end{tabular}
+\caption{Comparison of UCS and $A^*$ on the reference scenario.}
+\end{table}
+
+% =====================================================================
+\section{Block 5: STRIPS Planning and Decision Making (M3)}\label{sec:block5}
+% =====================================================================
+\textbf{Main Question:} \emph{Once the agent has selected a solution, what sequence of actions should it perform to achieve that solution?}
+
+\subsection{Action Schemas (Preconditions and Effects)}
+\todo{M3}{document the STRIPS operators (\texttt{AssignDoctor}, \texttt{ReserveICUBed}, \texttt{UrgentEvaluation}, \texttt{TransferToICU}, \texttt{StartMonitoring}, \texttt{ReEvaluate}), plan generation, and \texttt{validate\_plan} rejection of invalid action orderings.}
+
+\subsection{Distinction Between Search and Planning}
+\todo{M3}{clearly contrast Search (selecting a valid target resource configuration) with Planning (ordering precondition-respecting actions to reach that configuration).}
+
+% =====================================================================
+\section{Block 6: Complete Integration and Dynamic Environment (M4)}\label{sec:block6}
+% =====================================================================
+\textbf{Main Question:} \emph{Can all the Artificial Intelligence techniques cooperate to produce one intelligent agent capable of reasoning, learning, deciding, planning, and adapting to a changing environment?}
+
+\subsection{Agent Execution Loop and Structured Interface}
+\todo{M4}{describe the full Perceive $\rightarrow$ Learn $\rightarrow$ Reason $\rightarrow$ Search $\rightarrow$ Plan $\rightarrow$ Execute loop and the structured interface.}
+
+\subsection{End-to-End and Dynamic Scenarios}
+\todo{M4}{present the observed trace for: (1) the complete reference scenario (P1, P2, P3), (2) Dynamic Scenario 1 (P4 critical arrives and ICU1 becomes unavailable $\rightarrow$ plan invalidated and re-planned), and (3) Dynamic Scenario 2 (P2 vitals deteriorate $\rightarrow$ DL predicts Critical $\rightarrow$ contention resolved).}
+
+% =====================================================================
+\section{System Limitations}\label{sec:limits}
+% =====================================================================
+\begin{itemize}
+  \item \textbf{Educational Simulation Only:} Patient data, hospital capacity, and clinical rules are simplified models designed strictly for academic demonstration, not real clinical deployment.
+  \item \textbf{Fixed Clinical Thresholds (Block~1):} Threshold predicates (\texttt{LowBloodPressure} $<90\text{ mmHg}$, $\text{SpO}_2 < 92\%$) use static cutoffs; borderline cases rely on Block~3 ML/DL probabilities.
+  \item \todo{M2}{add dataset/model limitations (synthetic data, class imbalance, uncertainty).}
+  \item \todo{M4}{add integration/scalability limitations.}
+\end{itemize}
+
+% =====================================================================
+\section{Conclusion}\label{sec:conclusion}
+% =====================================================================
+\todo{M4}{summarize how all six blocks cooperate, key experimental takeaways, and future improvements.}
+
+% =====================================================================
+\appendix
+\section{Running the System}
+% =====================================================================
+\begin{lstlisting}
+python tests.py                   # M1 unit tests (Blocks 1 & 2)
+python src/knowledge_base.py      # Block 1 self-test
+python src/reasoning_engine.py    # Block 2 unification, chaining & resolution demo
+python tests_m2.py                # M2 unit & bridge tests (Block 3)
+\end{lstlisting}
+
+\section{Work Distribution}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{llXl}
+\toprule
+\textbf{Member} & \textbf{Blocks} & \textbf{Deliverables} & \textbf{Sections}\\
+\midrule
+M1 (Frifita Minyar) & B1, B2 & \texttt{knowledge\_base.py}, \texttt{reasoning\_engine.py}, \texttt{tests.py}, M1 report chapters & 2, 3, 4.2, App.~A--C\\
+M2 & B3 & \texttt{ml\_model.py}, \texttt{dl\_model.py}, \texttt{m2\_bridge.py}, notebooks, \texttt{tests\_m2.py} & 5, 9\\
+M3 & B4, B5 & \texttt{search\_engine.py}, \texttt{planner.py}, \texttt{plan\_validator.py}, search/planning tests & 6, 7\\
+M4 & B6 & \texttt{intelligent\_agent.py}, interface, JSON scenarios, integration, final assembly & 1, 4.1, 8, 9, 10\\
+\bottomrule
+\end{tabularx}
+\caption{Work distribution across the four team members.}
+\end{table}
+
+\section{Oral Defense Preparation}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{X l X}
+\toprule
+\textbf{Question} & \textbf{Member} & \textbf{Prepared Answer}\\
+\midrule
+Why is \texttt{Fact} frozen and how is provenance tracked? & M1 & \texttt{@dataclass(frozen=True)} makes facts immutable and hashable for $O(1)$ set lookup. \texttt{KnowledgeBase.\_sources} maps each fact to \texttt{user}/\texttt{ML}/\texttt{DL}/\texttt{rule} so \texttt{retract\_by\_source} removes stale deductions cleanly.\\
+How does Robinson unification handle conflicts and cycles? & M1 & \texttt{unify} checks functor name and arity, binds variables consistently, and uses \texttt{\_occurs\_check} to reject infinite structures like $?x = f(?x)$. Conflicting bindings return \texttt{None}.\\
+What is the difference between forward chaining and resolution? & M1 & Forward chaining derives all reachable facts up to a fixed point (feeding \texttt{get\_requirements}). Resolution negates a target query (\texttt{NEGATE\_QUERY}) and derives $\square$ (\texttt{EMPTY\_CLAUSE}) to formally prove it with a trace.\\
+How do ML and DL predictions enter the symbolic KB? & M1/M2 & M2 injects \texttt{ML\_Risk} and \texttt{DL\_Risk} facts; M1 rules (\texttt{R10}--\texttt{R11c}) evaluate \texttt{GE(p, threshold)} to derive \texttt{CriticalRisk} and \texttt{RequiresICU}.\\
+Why is there a difference between ML and DL roles? & M2 & \todo{M2}{\dots}\\
+Why is your $A^*$ heuristic admissible? & M3 & \todo{M3}{\dots}\\
+How do Search and Planning differ? & M3 & \todo{M3}{\dots}\\
+How does the agent react when the environment changes? & M4 & \todo{M4}{\dots}\\
+\bottomrule
+\end{tabularx}
+\caption{Expected oral defense questions and prepared answers.}
+\end{table}
+
+\end{document}
