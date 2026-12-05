@@ -1,5 +1,5 @@
 
-from typing import Any, List, Optional
+from typing import Any
 
 from knowledge_base import EnvironmentState
 from reasoning_engine import get_requirements
@@ -17,6 +17,10 @@ class ResourceAllocationProblem:
         self.requirements = get_requirements(knowledge_base)
         self.patient_ids = sorted(self.requirements.keys())
 
+    # --------------------------------------------------
+    # 1. REQUIREMENTS
+    # --------------------------------------------------
+
     def needs_bed(self, patient_id):
         req = self.requirements[patient_id]
         return req.get("icu", False) or req.get("er_bed", False)
@@ -32,6 +36,22 @@ class ResourceAllocationProblem:
 
         return None
 
+    # --------------------------------------------------
+    # 2. NORMALIZATION HELPERS
+    # --------------------------------------------------
+
+    @staticmethod
+    def normalize(value):
+        if value is None:
+            return None
+
+        if hasattr(value, "name"):
+            value = value.name
+        elif hasattr(value, "value"):
+            value = value.value
+
+        return str(value).strip().upper()
+
     @staticmethod
     def is_available(resource):
         return bool(
@@ -42,32 +62,90 @@ class ResourceAllocationProblem:
             )
         )
 
+    def bed_type_name(self, bed):
+        return self.normalize(bed.bed_type)
+
+    # --------------------------------------------------
+    # 3. EXISTING ASSIGNMENTS
+    # --------------------------------------------------
+
     @staticmethod
-    def bed_type_name(bed):
-        value = bed.bed_type
+    def get_patient_doctor_id(env, patient_id):
+        doctor_id = env.patient_doctor_assignments.get(patient_id)
 
-        if hasattr(value, "name"):
-            return value.name.upper()
+        if doctor_id is not None:
+            return doctor_id
 
-        return str(value).upper()
+        patient = env.patients.get(patient_id)
+
+        if patient is not None:
+            return getattr(patient, "assigned_doctor", None)
+
+        return None
+
+    @staticmethod
+    def get_patient_bed_id(env, patient_id):
+        bed_id = env.patient_bed_assignments.get(patient_id)
+
+        if bed_id is not None:
+            return bed_id
+
+        patient = env.patients.get(patient_id)
+
+        if patient is not None:
+            return getattr(patient, "assigned_bed", None)
+
+        return None
 
     def is_doctor_assigned(self, env, patient_id):
-        return patient_id in env.patient_doctor_assignments
+        return self.get_patient_doctor_id(env, patient_id) is not None
 
     def is_bed_assigned(self, env, patient_id):
-        return patient_id in env.patient_bed_assignments
+        return self.get_patient_bed_id(env, patient_id) is not None
+
+    # --------------------------------------------------
+    # 4. RESOURCE COMPATIBILITY
+    # --------------------------------------------------
+
+    def doctor_matches_requirement(self, doctor, patient_id):
+        required_specialty = self.requirements[
+            patient_id
+        ].get("specialist")
+
+        if not required_specialty:
+            return True
+
+        actual_specialty = self.normalize(doctor.specialty)
+
+        return actual_specialty == self.normalize(required_specialty)
+
+    def bed_matches_requirement(self, bed, patient_id):
+        required_type = self.required_bed_type(patient_id)
+        actual_type = self.bed_type_name(bed)
+
+        if required_type == "ICU":
+            return actual_type == "ICU"
+
+        if required_type == "EMERGENCY":
+            return actual_type in ("ER", "EMERGENCY")
+
+        return True
+
+    # --------------------------------------------------
+    # 5. AVAILABLE RESOURCES
+    # --------------------------------------------------
 
     def get_available_doctors(self, env, patient_id):
-        specialty = self.requirements[patient_id].get("specialist")
         result = []
 
         for doctor in env.doctors.values():
+
             if not self.is_available(doctor):
                 continue
 
-            if specialty and str(doctor.specialty).lower() != str(
-                specialty
-            ).lower():
+            if not self.doctor_matches_requirement(
+                doctor, patient_id
+            ):
                 continue
 
             result.append(doctor)
@@ -75,67 +153,84 @@ class ResourceAllocationProblem:
         return sorted(result, key=lambda d: d.doctor_id)
 
     def get_available_beds(self, env, patient_id):
-        required_type = self.required_bed_type(patient_id)
-
-        if required_type is None:
+        if not self.needs_bed(patient_id):
             return []
 
         result = []
 
         for bed in env.beds.values():
+
             if not self.is_available(bed):
                 continue
 
-            actual_type = self.bed_type_name(bed)
+            if not self.bed_matches_requirement(bed, patient_id):
+                continue
 
-            if required_type == "ICU":
-                matches = actual_type == "ICU"
-            else:
-                matches = actual_type in ("ER", "EMERGENCY")
-
-            if matches:
-                result.append(bed)
+            result.append(bed)
 
         return sorted(result, key=lambda b: b.bed_id)
+
+    # --------------------------------------------------
+    # 6. ACTION GENERATION
+    # --------------------------------------------------
 
     def get_actions(self, env):
         actions = []
 
-        for pid in self.patient_ids:
+        for patient_id in self.patient_ids:
 
-            if not self.is_doctor_assigned(env, pid):
-                for doctor in self.get_available_doctors(env, pid):
+            if patient_id not in env.patients:
+                continue
+
+            # Assign a doctor if the patient has none
+            if not self.is_doctor_assigned(env, patient_id):
+
+                for doctor in self.get_available_doctors(
+                    env, patient_id
+                ):
                     actions.append(
                         AllocationAction(
-                            "AssignDoctor", pid, doctor.doctor_id
+                            "AssignDoctor",
+                            patient_id,
+                            doctor.doctor_id
                         )
                     )
 
+            # Reserve a bed if required and not already assigned
             if (
-                self.needs_bed(pid)
-                and not self.is_bed_assigned(env, pid)
+                self.needs_bed(patient_id)
+                and not self.is_bed_assigned(env, patient_id)
             ):
-                for bed in self.get_available_beds(env, pid):
+
+                for bed in self.get_available_beds(
+                    env, patient_id
+                ):
                     actions.append(
                         AllocationAction(
-                            "ReserveBed", pid, bed.bed_id
+                            "ReserveBed",
+                            patient_id,
+                            bed.bed_id
                         )
                     )
 
         return actions
 
+    # --------------------------------------------------
+    # 7. STATE TRANSITION
+    # --------------------------------------------------
+
     def result(self, env, action):
         new_env = env.clone()
-        pid = action.patient_id
+        patient_id = action.patient_id
 
-        if pid not in new_env.patients:
+        if patient_id not in new_env.patients:
             return None
 
-        patient = new_env.patients[pid]
+        patient = new_env.patients[patient_id]
 
         if action.action_type == "AssignDoctor":
 
-            if self.is_doctor_assigned(new_env, pid):
+            if self.is_doctor_assigned(new_env, patient_id):
                 return None
 
             doctor = new_env.doctors.get(action.resource_id)
@@ -143,24 +238,26 @@ class ResourceAllocationProblem:
             if doctor is None or not self.is_available(doctor):
                 return None
 
-            specialty = self.requirements[pid].get("specialist")
-
-            if specialty and str(doctor.specialty).lower() != str(
-                specialty
-            ).lower():
+            if not self.doctor_matches_requirement(
+                doctor, patient_id
+            ):
                 return None
 
             doctor.available = False
-            doctor.assigned_patients.append(pid)
+            doctor.assigned_patients.append(patient_id)
+
             patient.assigned_doctor = doctor.doctor_id
 
-            new_env.patient_doctor_assignments[pid] = (
+            new_env.patient_doctor_assignments[patient_id] = (
                 doctor.doctor_id
             )
 
         elif action.action_type == "ReserveBed":
 
-            if self.is_bed_assigned(new_env, pid):
+            if not self.needs_bed(patient_id):
+                return None
+
+            if self.is_bed_assigned(new_env, patient_id):
                 return None
 
             bed = new_env.beds.get(action.resource_id)
@@ -168,49 +265,113 @@ class ResourceAllocationProblem:
             if bed is None or not self.is_available(bed):
                 return None
 
-            required_type = self.required_bed_type(pid)
-            actual_type = self.bed_type_name(bed)
-
-            if required_type == "ICU" and actual_type != "ICU":
-                return None
-
-            if required_type == "EMERGENCY" and actual_type not in (
-                "ER", "EMERGENCY"
+            if not self.bed_matches_requirement(
+                bed, patient_id
             ):
                 return None
 
             bed.available = False
-            bed.assigned_patient = pid
+            bed.assigned_patient = patient_id
+
             patient.assigned_bed = bed.bed_id
 
-            new_env.patient_bed_assignments[pid] = bed.bed_id
+            new_env.patient_bed_assignments[patient_id] = (
+                bed.bed_id
+            )
 
         else:
             return None
 
         return new_env
 
-    def goal_test(self, env):
-        for pid in self.patient_ids:
+    # --------------------------------------------------
+    # 8. GOAL TEST
+    # --------------------------------------------------
 
-            if not self.is_doctor_assigned(env, pid):
+    def goal_test(self, env):
+
+        for patient_id in self.patient_ids:
+
+            if patient_id not in env.patients:
                 return False
 
-            if self.needs_bed(pid) and not self.is_bed_assigned(
-                env, pid
+            # Every patient must have a compatible doctor
+            doctor_id = self.get_patient_doctor_id(
+                env, patient_id
+            )
+
+            if doctor_id is None:
+                return False
+
+            doctor = env.doctors.get(doctor_id)
+
+            if doctor is None:
+                return False
+
+            if not self.doctor_matches_requirement(
+                doctor, patient_id
             ):
                 return False
 
+            # A bed is required only for ICU or ER patients
+            if self.needs_bed(patient_id):
+
+                bed_id = self.get_patient_bed_id(
+                    env, patient_id
+                )
+
+                if bed_id is None:
+                    return False
+
+                bed = env.beds.get(bed_id)
+
+                if bed is None:
+                    return False
+
+                if not self.bed_matches_requirement(
+                    bed, patient_id
+                ):
+                    return False
+
         return self.check_no_conflicts(env)
 
-    def check_no_conflicts(self, env):
-        doctors = list(env.patient_doctor_assignments.values())
-        beds = list(env.patient_bed_assignments.values())
+    # --------------------------------------------------
+    # 9. CONFLICT DETECTION
+    # --------------------------------------------------
 
-        return (
-            len(doctors) == len(set(doctors))
-            and len(beds) == len(set(beds))
-        )
+    def check_no_conflicts(self, env):
+
+        assigned_doctors = []
+        assigned_beds = []
+
+        for patient_id in self.patient_ids:
+
+            doctor_id = self.get_patient_doctor_id(
+                env, patient_id
+            )
+
+            if doctor_id is not None:
+                assigned_doctors.append(doctor_id)
+
+            bed_id = self.get_patient_bed_id(
+                env, patient_id
+            )
+
+            if bed_id is not None:
+                assigned_beds.append(bed_id)
+
+        # A doctor or bed cannot be assigned to multiple patients
+        if len(assigned_doctors) != len(set(assigned_doctors)):
+            return False
+
+        if len(assigned_beds) != len(set(assigned_beds)):
+            return False
+
+        return True
+
+    # --------------------------------------------------
+    # 10. ACTION COST
+    # --------------------------------------------------
 
     def action_cost(self, action):
         priority = self.requirements[
@@ -219,21 +380,33 @@ class ResourceAllocationProblem:
 
         return float(max(1, min(int(priority), 4)))
 
+    # --------------------------------------------------
+    # 11. A* HEURISTIC
+    # --------------------------------------------------
+
     def heuristic(self, env):
         total = 0
 
-        for pid in self.patient_ids:
+        for patient_id in self.patient_ids:
+
             priority = max(
                 1,
-                min(int(self.requirements[pid].get("priority", 4)), 4)
+                min(
+                    int(
+                        self.requirements[patient_id].get(
+                            "priority", 4
+                        )
+                    ),
+                    4
+                )
             )
 
-            if not self.is_doctor_assigned(env, pid):
+            if not self.is_doctor_assigned(env, patient_id):
                 total += priority
 
             if (
-                self.needs_bed(pid)
-                and not self.is_bed_assigned(env, pid)
+                self.needs_bed(patient_id)
+                and not self.is_bed_assigned(env, patient_id)
             ):
                 total += priority
 

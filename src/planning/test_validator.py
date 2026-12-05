@@ -8,7 +8,10 @@ from search.search_problem import ResourceAllocationProblem
 
 from planning.planner import plan
 from planning.planning_action import PlanningAction
-from planning.plan_validator import validate_plan
+from planning.plan_validator import (
+    validate_plan,
+    validate_goal_state
+)
 
 
 class TestPlanValidator(unittest.TestCase):
@@ -39,6 +42,7 @@ class TestPlanValidator(unittest.TestCase):
 
         self.assertTrue(result["valid"])
         self.assertIsNone(result["error"])
+
         self.assertEqual(
             len(result["trace"]),
             len(self.generated_plan)
@@ -54,7 +58,6 @@ class TestPlanValidator(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertIsNotNone(result["error"])
 
-    
     def test_invalid_action_order(self):
         invalid_action = PlanningAction(
             name="TransferToICU",
@@ -92,6 +95,38 @@ class TestPlanValidator(unittest.TestCase):
 
         self.assertFalse(result["valid"])
         self.assertIn("does not match", result["error"])
+
+    def test_goal_state_rejects_missing_assignment(self):
+        """
+        The final state must contain all assignments
+        required by the Search allocation.
+        """
+        incomplete_state = set()
+
+        with self.assertRaises(ValueError):
+            validate_goal_state(
+                incomplete_state,
+                self.allocation
+            )
+
+    def test_goal_state_accepts_complete_plan(self):
+        """
+        A correctly executed plan must satisfy
+        the allocation goal.
+        """
+        result = validate_plan(
+            self.env,
+            self.generated_plan,
+            self.allocation
+        )
+
+        self.assertTrue(result["valid"])
+
+        # Verify the final state independently
+        validate_goal_state(
+            result["final_state"],
+            self.allocation
+        )
 
 
 if __name__ == "__main__":

@@ -2,8 +2,8 @@
 import unittest
 
 from knowledge_base import create_sample_scenario
-from src.search.search_problem import ResourceAllocationProblem
-from src.search.search_engine import uniform_cost_search, a_star_search
+from search.search_problem import ResourceAllocationProblem
+from search.search_engine import uniform_cost_search, a_star_search
 
 
 class TestResourceAllocation(unittest.TestCase):

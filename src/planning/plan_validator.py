@@ -1,4 +1,6 @@
 
+import re
+
 from planning.planner import build_initial_state
 
 
@@ -9,17 +11,17 @@ def normalize_action_type(action_type):
 
 
 def get_action_signature(action):
-    """Return a comparable representation of an action."""
+    """Return a comparable representation of a planning action."""
     name = normalize_action_type(action.name)
 
-    if name == "reserveicu":
+    if name in ("reserveicu", "reservebed"):
         name = "reservebed"
 
     return name, tuple(action.parameters)
 
 
 def get_allocation_signature(allocation_action):
-    """Convert a Search allocation action into a comparable signature."""
+    """Convert a Search action into a comparable signature."""
     name = normalize_action_type(allocation_action.action_type)
 
     if name in ("reserveicu", "reservebed"):
@@ -29,6 +31,118 @@ def get_allocation_signature(allocation_action):
         allocation_action.patient_id,
         allocation_action.resource_id
     )
+
+
+def extract_assignments(state, fact_name):
+    """
+    Extract patient-resource assignments from STRIPS facts.
+
+    Example:
+        DoctorAssigned(P1, D1)
+        -> [("P1", "D1")]
+    """
+    assignments = []
+
+    pattern = re.compile(
+        rf"^{fact_name}\(\s*(.*?)\s*,\s*(.*?)\s*\)$"
+    )
+
+    for fact in state:
+        match = pattern.match(fact)
+
+        if match:
+            assignments.append(
+                (match.group(1), match.group(2))
+            )
+
+    return assignments
+
+
+def validate_resource_conflicts(state):
+    """Check that doctors and beds are not assigned more than once."""
+
+    doctor_assignments = extract_assignments(
+        state, "DoctorAssigned"
+    )
+
+    bed_assignments = extract_assignments(
+        state, "BedReserved"
+    )
+
+    doctor_ids = [
+        doctor_id for patient_id, doctor_id in doctor_assignments
+    ]
+
+    bed_ids = [
+        bed_id for patient_id, bed_id in bed_assignments
+    ]
+
+    if len(doctor_ids) != len(set(doctor_ids)):
+        raise ValueError(
+            "A doctor has been assigned to multiple patients."
+        )
+
+    if len(bed_ids) != len(set(bed_ids)):
+        raise ValueError(
+            "A bed has been reserved for multiple patients."
+        )
+
+
+def validate_goal_state(final_state, allocation):
+    """
+    Verify that the final STRIPS state contains every
+    resource assignment returned by Search.
+    """
+
+    if allocation is None:
+        return
+
+    doctor_assignments = set(
+        extract_assignments(final_state, "DoctorAssigned")
+    )
+
+    bed_assignments = set(
+        extract_assignments(final_state, "BedReserved")
+    )
+
+    for action in allocation.actions:
+
+        action_type = normalize_action_type(action.action_type)
+        patient_id = action.patient_id
+        resource_id = action.resource_id
+
+        if action_type == "assigndoctor":
+
+            expected_assignment = (patient_id, resource_id)
+
+            if expected_assignment not in doctor_assignments:
+                raise ValueError(
+                    f"Goal not achieved: patient {patient_id} "
+                    f"has not been assigned to doctor {resource_id}."
+                )
+
+            expected_fact = f"PatientUnderTreatment({patient_id})"
+
+            if expected_fact not in final_state:
+                raise ValueError(
+                    f"Goal not achieved: {patient_id} "
+                    "is not marked as under treatment."
+                )
+
+        elif action_type in ("reservebed", "reserveicu"):
+
+            expected_assignment = (patient_id, resource_id)
+
+            if expected_assignment not in bed_assignments:
+                raise ValueError(
+                    f"Goal not achieved: patient {patient_id} "
+                    f"has not received bed {resource_id}."
+                )
+
+        else:
+            raise ValueError(
+                f"Unsupported allocation action: {action.action_type}"
+            )
 
 
 def validate_plan(initial_environment, generated_plan, allocation=None):
@@ -45,11 +159,7 @@ def validate_plan(initial_environment, generated_plan, allocation=None):
         final state and error message.
     """
 
-    current_state = build_initial_state(initial_environment)
-
-    # Keep the initial state unchanged
-    current_state = set(current_state)
-
+    current_state = set(build_initial_state(initial_environment))
     trace = []
 
     if generated_plan is None:
@@ -61,7 +171,8 @@ def validate_plan(initial_environment, generated_plan, allocation=None):
         }
 
     try:
-        # Verify that the plan contains all Search decisions
+
+        # 1. Verify the Search allocation
         if allocation is not None:
 
             if not allocation.success:
@@ -85,10 +196,11 @@ def validate_plan(initial_environment, generated_plan, allocation=None):
                     "returned by Search."
                 )
 
-        # Execute actions one by one
+        # 2. Execute actions one by one
         for index, action in enumerate(generated_plan, start=1):
 
             if not action.is_applicable(current_state):
+
                 missing = action.preconditions - current_state
 
                 raise ValueError(
@@ -105,33 +217,11 @@ def validate_plan(initial_environment, generated_plan, allocation=None):
                 "state": sorted(current_state)
             })
 
-        # Check that no doctor is assigned to multiple patients
-        doctor_assignments = [
-            fact for fact in current_state
-            if fact.startswith("DoctorAssigned(")
-        ]
+        # 3. Verify resource conflicts
+        validate_resource_conflicts(current_state)
 
-        if len(doctor_assignments) != len({
-            fact.split(",")[1].rstrip(")")
-            for fact in doctor_assignments
-        }):
-            raise ValueError(
-                "A doctor has been assigned to multiple patients."
-            )
-
-        # Check that no bed is reserved for multiple patients
-        bed_assignments = [
-            fact for fact in current_state
-            if fact.startswith("BedReserved(")
-        ]
-
-        if len(bed_assignments) != len({
-            fact.split(",")[1].rstrip(")")
-            for fact in bed_assignments
-        }):
-            raise ValueError(
-                "A bed has been reserved for multiple patients."
-            )
+        # 4. Verify that the final state reaches the goal
+        validate_goal_state(current_state, allocation)
 
         return {
             "valid": True,
