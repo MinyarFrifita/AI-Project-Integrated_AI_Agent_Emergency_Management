@@ -1019,8 +1019,26 @@ def create_sample_scenario() -> Tuple[EnvironmentState, KnowledgeBase]:
         arrival_time=10,
     )
 
-    d1 = Doctor(doctor_id="D1", name="Dr. Cardio",  specialty="Cardiology",      available=True)
-    d2 = Doctor(doctor_id="D2", name="Dr. General", specialty="GeneralMedicine", available=True)
+    d1 = Doctor(
+    doctor_id="D1",
+    name="Dr. Cardio",
+    specialty="Cardiology",
+    available=True
+    )
+
+    d2 = Doctor(
+        doctor_id="D2",
+        name="Dr. General",
+        specialty="GeneralMedicine",
+        available=True
+    )
+
+    d3 = Doctor(
+        doctor_id="D3",
+        name="Dr. Surgeon",
+        specialty="Surgery",
+        available=True
+    )
 
     n1 = Nurse(nurse_id="N1", name="Nurse A", department="Emergency", available=True)
 
@@ -1033,7 +1051,7 @@ def create_sample_scenario() -> Tuple[EnvironmentState, KnowledgeBase]:
 
     return load_scenario_into_env({
         "patients":  [p1, p2, p3],
-        "doctors":   [d1, d2],
+        "doctors":   [d1, d2, d3],
         "nurses":    [n1],
         "beds":      [b1, b2, b3],
         "equipment": [eq1, eq2],
