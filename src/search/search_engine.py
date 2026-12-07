@@ -69,6 +69,20 @@ class SearchResult:
     explored_states: int = 0
     execution_time: float = 0.0
 
+    # Requirements the allocation answers (from M1) and needs left unmet
+    requirements: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    deferred: List[Tuple[str, str]] = field(default_factory=list)
+
+    def assignments(self) -> Dict[str, Dict[str, str]]:
+        """patient -> {'doctor': D, 'bed': B, 'room': R} chosen by the search."""
+        out: Dict[str, Dict[str, str]] = {}
+        for action in self.actions:
+            key = {"AssignDoctor": "doctor", "ReserveBed": "bed",
+                   "AssignRoom": "room"}.get(action.action_type)
+            if key:
+                out.setdefault(action.patient_id, {})[key] = action.resource_id
+        return out
+
     def display(self):
 
         print("\n" + "=" * 60)
@@ -126,7 +140,25 @@ def get_state_key(environment: EnvironmentState) -> Tuple:
         )
     )
 
-    return doctor_assignments, bed_assignments
+    room_assignments = tuple(
+        sorted(getattr(environment, "patient_room_assignments", {}).items())
+    )
+
+    deferred = tuple(
+        sorted(getattr(environment, "deferred_requirements", ()))
+    )
+
+    return doctor_assignments, bed_assignments, room_assignments, deferred
+
+
+def _finish(result: SearchResult, problem: ResourceAllocationProblem) -> SearchResult:
+    """Attach the requirements and the deferred needs to a result."""
+    result.requirements = problem.requirements
+    if result.final_environment is not None:
+        result.deferred = sorted(
+            getattr(result.final_environment, "deferred_requirements", ())
+        )
+    return result
 
 
 # ============================================================
@@ -190,7 +222,7 @@ def uniform_cost_search(
 
             elapsed = time.perf_counter() - start_time
 
-            return SearchResult(
+            return _finish(SearchResult(
                 algorithm="Uniform Cost Search",
                 success=True,
                 actions=node.get_solution_path(),
@@ -198,7 +230,7 @@ def uniform_cost_search(
                 total_cost=node.path_cost,
                 explored_states=explored_states,
                 execution_time=elapsed,
-            )
+            ), problem)
 
         # Expand current node
         for action in problem.get_actions(node.environment):
@@ -213,7 +245,7 @@ def uniform_cost_search(
 
             new_cost = (
                 node.path_cost
-                + problem.action_cost(action)
+                + problem.action_cost(action, node.environment)
             )
 
             new_key = get_state_key(new_environment)
@@ -244,12 +276,12 @@ def uniform_cost_search(
 
     elapsed = time.perf_counter() - start_time
 
-    return SearchResult(
+    return _finish(SearchResult(
         algorithm="Uniform Cost Search",
         success=False,
         explored_states=explored_states,
         execution_time=elapsed,
-    )
+    ), problem)
 
 
 # ============================================================
@@ -329,7 +361,7 @@ def a_star_search(
 
             elapsed = time.perf_counter() - start_time
 
-            return SearchResult(
+            return _finish(SearchResult(
                 algorithm="A* Search",
                 success=True,
                 actions=node.get_solution_path(),
@@ -337,7 +369,7 @@ def a_star_search(
                 total_cost=node.path_cost,
                 explored_states=explored_states,
                 execution_time=elapsed,
-            )
+            ), problem)
 
         # Expand current node
         for action in problem.get_actions(node.environment):
@@ -352,7 +384,7 @@ def a_star_search(
 
             new_cost = (
                 node.path_cost
-                + problem.action_cost(action)
+                + problem.action_cost(action, node.environment)
             )
 
             new_key = get_state_key(new_environment)
@@ -394,12 +426,12 @@ def a_star_search(
 
     elapsed = time.perf_counter() - start_time
 
-    return SearchResult(
+    return _finish(SearchResult(
         algorithm="A* Search",
         success=False,
         explored_states=explored_states,
         execution_time=elapsed,
-    )
+    ), problem)
 
 
 # ============================================================
@@ -596,10 +628,43 @@ def benchmark_search_algorithms(
 # 8. MAIN INTEGRATION FUNCTION
 # ============================================================
 
+def search(
+    requirements: Dict[str, Dict[str, Any]],
+    environment: EnvironmentState,
+    algo: str = "astar",
+    allow_fallback: bool = True,
+    patient_scores: Optional[Dict[str, float]] = None,
+) -> SearchResult:
+    """
+    Team contract (guide 2.2): search(requirements, resources, algo).
+
+    *requirements* come from M1's get_requirements(kb); *environment* holds the
+    resources and the assignments already made. Returns a SearchResult with the
+    allocation, its cost, the explored states and the run time.
+    """
+    problem = ResourceAllocationProblem(
+        environment,
+        None,
+        requirements=requirements,
+        allow_fallback=allow_fallback,
+        patient_scores=patient_scores,
+    )
+    algo = algo.lower()
+    if algo == "ucs":
+        return uniform_cost_search(problem)
+    if algo in ("astar", "a*"):
+        return a_star_search(problem)
+    raise ValueError("Unknown algorithm. Choose 'ucs' or 'astar'.")
+
+
 def allocate_resources(
     environment: EnvironmentState,
     knowledge_base: Any,
     algorithm: str = "astar",
+    requirements: Optional[Dict[str, Dict[str, Any]]] = None,
+    allow_fallback: bool = False,
+    patient_scores: Optional[Dict[str, float]] = None,
+    verbose: bool = True,
 ) -> SearchResult:
     """
     Main integration function for Block 4.
@@ -613,6 +678,9 @@ def allocate_resources(
     problem = ResourceAllocationProblem(
         environment,
         knowledge_base,
+        requirements=requirements,
+        allow_fallback=allow_fallback,
+        patient_scores=patient_scores,
     )
 
     algorithm = algorithm.lower()
@@ -636,7 +704,7 @@ def allocate_resources(
             "Choose 'ucs', 'astar', or 'compare'."
         )
 
-    if algorithm != "compare":
+    if algorithm != "compare" and verbose:
         result.display()
 
     return result

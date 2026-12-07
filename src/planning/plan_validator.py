@@ -14,8 +14,11 @@ def get_action_signature(action):
     """Return a comparable representation of a planning action."""
     name = normalize_action_type(action.name)
 
-    if name in ("reserveicu", "reservebed"):
+    if name in ("reserveicu", "reservebed", "reserveicubed", "reserveerbed"):
         name = "reservebed"
+
+    if name in ("assignroom", "assignexamroom"):
+        name = "assignroom"
 
     return name, tuple(action.parameters)
 
@@ -26,6 +29,9 @@ def get_allocation_signature(allocation_action):
 
     if name in ("reserveicu", "reservebed"):
         name = "reservebed"
+
+    if name in ("assignroom", "assignexamroom"):
+        name = "assignroom"
 
     return name, (
         allocation_action.patient_id,
@@ -77,6 +83,15 @@ def validate_resource_conflicts(state):
         bed_id for patient_id, bed_id in bed_assignments
     ]
 
+    room_ids = [
+        room_id for patient_id, room_id in extract_assignments(state, "RoomAssigned")
+    ]
+
+    if len(room_ids) != len(set(room_ids)):
+        raise ValueError(
+            "An examination room has been assigned to multiple patients."
+        )
+
     if len(doctor_ids) != len(set(doctor_ids)):
         raise ValueError(
             "A doctor has been assigned to multiple patients."
@@ -103,6 +118,10 @@ def validate_goal_state(final_state, allocation):
 
     bed_assignments = set(
         extract_assignments(final_state, "BedReserved")
+    )
+
+    room_assignments = set(
+        extract_assignments(final_state, "RoomAssigned")
     )
 
     for action in allocation.actions:
@@ -139,13 +158,25 @@ def validate_goal_state(final_state, allocation):
                     f"has not received bed {resource_id}."
                 )
 
+        elif action_type == "assignroom":
+
+            if (patient_id, resource_id) not in room_assignments:
+                raise ValueError(
+                    f"Goal not achieved: patient {patient_id} "
+                    f"has not received room {resource_id}."
+                )
+
+        elif action_type == "defer":
+            continue  # a postponed need has nothing to execute
+
         else:
             raise ValueError(
                 f"Unsupported allocation action: {action.action_type}"
             )
 
 
-def validate_plan(initial_environment, generated_plan, allocation=None):
+def validate_plan(initial_environment, generated_plan, allocation=None,
+                  requirements=None, progress_facts=()):
     """
     Validate a STRIPS plan by simulating its actions.
 
@@ -159,7 +190,11 @@ def validate_plan(initial_environment, generated_plan, allocation=None):
         final state and error message.
     """
 
-    current_state = set(build_initial_state(initial_environment))
+    if requirements is None and allocation is not None:
+        requirements = getattr(allocation, "requirements", None)
+
+    current_state = set(build_initial_state(initial_environment, requirements))
+    current_state |= set(progress_facts)
     trace = []
 
     if generated_plan is None:
@@ -180,15 +215,19 @@ def validate_plan(initial_environment, generated_plan, allocation=None):
                     "The Search allocation is not successful."
                 )
 
-            expected = [
+            # Every resource chosen by Search must be taken by exactly
+            # one plan action (the plan adds care actions around them).
+            expected = sorted(
                 get_allocation_signature(action)
                 for action in allocation.actions
-            ]
+                if normalize_action_type(action.action_type) != "defer"
+            )
 
-            actual = [
-                get_action_signature(action)
-                for action in generated_plan
-            ]
+            actual = sorted(
+                signature
+                for signature in map(get_action_signature, generated_plan)
+                if signature[0] in ("assigndoctor", "reservebed", "assignroom")
+            )
 
             if expected != actual:
                 raise ValueError(

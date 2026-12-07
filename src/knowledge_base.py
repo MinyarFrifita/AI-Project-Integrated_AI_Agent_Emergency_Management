@@ -319,6 +319,37 @@ class Bed:
         return f"Bed({self.bed_id}, {'ICU' if self.is_icu else 'ER'}, available={self.available})"
 
 
+class ExamRoom:
+    """Represents an examination room (used for stable patients, rule R7)."""
+
+    def __init__(
+        self,
+        room_id: str = "",
+        available: bool = True,
+        assigned_patient: Optional[str] = None,
+        id: Optional[str] = None,
+        **kwargs: Any,
+    ):
+        self.room_id          = id or room_id
+        self.available        = available
+        self.assigned_patient = assigned_patient
+
+    @property
+    def id(self) -> str:
+        return self.room_id
+
+    @property
+    def is_available(self) -> bool:
+        return self.available
+
+    @is_available.setter
+    def is_available(self, value: bool) -> None:
+        self.available = bool(value)
+
+    def __repr__(self) -> str:
+        return f"ExamRoom({self.room_id}, available={self.available})"
+
+
 @dataclass
 class Equipment:
     """Represents a piece of medical equipment."""
@@ -589,6 +620,14 @@ def entity_to_facts(entity: Any) -> List[Fact]:
         else:
             facts.append(Fact("Occupied",  (bid, entity.assigned_patient or "unknown")))
 
+    elif isinstance(entity, ExamRoom):
+        rid = entity.room_id
+        facts.append(Fact("Room", (rid,)))
+        if entity.available:
+            facts.append(Fact("Available", (rid,)))
+        else:
+            facts.append(Fact("Occupied",  (rid, entity.assigned_patient or "unknown")))
+
     elif isinstance(entity, Equipment):
         eid = entity.equipment_id
         facts.append(Fact("Equipment",     (eid,)))
@@ -622,11 +661,13 @@ class EnvironmentState:
         self.nurses:    Dict[str, Nurse]     = {}
         self.beds:      Dict[str, Bed]       = {}
         self.equipment: Dict[str, Equipment] = {}
+        self.rooms:     Dict[str, ExamRoom]  = {}
 
         # Active assignments: patient_id -> resource_id
         self.patient_doctor_assignments: Dict[str, str] = {}
         self.patient_bed_assignments:    Dict[str, str] = {}
         self.patient_nurse_assignments:  Dict[str, str] = {}
+        self.patient_room_assignments:   Dict[str, str] = {}
 
     def clone(self) -> "EnvironmentState":
         """Return an independent deep copy of this environment state."""
@@ -653,6 +694,17 @@ class EnvironmentState:
     def add_equipment(self, equip: Equipment) -> None:
         """Register medical equipment in the environment."""
         self.equipment[equip.equipment_id] = equip
+
+    def add_room(self, room: ExamRoom) -> None:
+        """Register an examination room in the environment."""
+        self.rooms[room.room_id] = room
+
+    def assign_room_to_patient(self, patient_id: str, room_id: str) -> None:
+        """Assign an examination room to a patient."""
+        room = self.rooms[room_id]
+        room.available        = False
+        room.assigned_patient = patient_id
+        self.patient_room_assignments[patient_id] = room_id
 
     # -- resource queries ---------------------------------------------------
 
@@ -759,6 +811,13 @@ class EnvironmentState:
                 bed.assigned_patient = None
             patient.assigned_bed = None
 
+        # Release examination room
+        if patient_id in self.patient_room_assignments:
+            room = self.rooms.get(self.patient_room_assignments.pop(patient_id))
+            if room:
+                room.available        = True
+                room.assigned_patient = None
+
         # Release nurse
         if patient_id in self.patient_nurse_assignments:
             nurse_id = self.patient_nurse_assignments.pop(patient_id)
@@ -771,7 +830,7 @@ class EnvironmentState:
 
     def mark_unavailable(self, resource_id: str, resource_type: Optional[str] = None) -> bool:
         """Mark a doctor, bed, nurse, or equipment as unavailable."""
-        for registry in (self.doctors, self.beds, self.nurses, self.equipment):
+        for registry in (self.doctors, self.beds, self.nurses, self.equipment, getattr(self, "rooms", {})):
             if resource_id in registry:
                 registry[resource_id].available = False
                 return True
@@ -779,7 +838,7 @@ class EnvironmentState:
 
     def mark_available(self, resource_id: str, resource_type: Optional[str] = None) -> bool:
         """Mark a doctor, bed, nurse, or equipment as available."""
-        for registry in (self.doctors, self.beds, self.nurses, self.equipment):
+        for registry in (self.doctors, self.beds, self.nurses, self.equipment, getattr(self, "rooms", {})):
             if resource_id in registry:
                 registry[resource_id].available = True
                 return True
@@ -795,6 +854,7 @@ class EnvironmentState:
         for nurse   in self.nurses.values():    kb.add_entity(nurse)
         for bed     in self.beds.values():      kb.add_entity(bed)
         for equip   in self.equipment.values(): kb.add_entity(equip)
+        for room    in getattr(self, "rooms", {}).values(): kb.add_entity(room)
         return kb
 
     def deep_copy(self) -> "EnvironmentState":
@@ -808,7 +868,8 @@ class EnvironmentState:
             f"doctors={len(self.doctors)}, "
             f"nurses={len(self.nurses)}, "
             f"beds={len(self.beds)}, "
-            f"equipment={len(self.equipment)})"
+            f"equipment={len(self.equipment)}, "
+            f"rooms={len(getattr(self, 'rooms', {}))})"
         )
 
 
@@ -898,6 +959,15 @@ def equipment_from_dict(data: Dict[str, Any]) -> Equipment:
     )
 
 
+def room_from_dict(data: Dict[str, Any]) -> ExamRoom:
+    """Create an ExamRoom from a plain dictionary."""
+    return ExamRoom(
+        room_id=data.get("room_id", data.get("id", "")),
+        available=data.get("available", True),
+        assigned_patient=data.get("assigned_patient"),
+    )
+
+
 def entities_from_json(json_str: str) -> Dict[str, list]:
     """Parse a JSON string describing a scenario into entity lists."""
     data = json.loads(json_str)
@@ -907,6 +977,7 @@ def entities_from_json(json_str: str) -> Dict[str, list]:
         "nurses":    [nurse_from_dict(n)     for n in data.get("nurses",    [])],
         "beds":      [bed_from_dict(b)       for b in data.get("beds",      [])],
         "equipment": [equipment_from_dict(e) for e in data.get("equipment", [])],
+        "rooms":     [room_from_dict(r)      for r in data.get("rooms",     [])],
     }
 
 
@@ -933,7 +1004,7 @@ def load_environment(
         raise TypeError(f"Unsupported input type for load_environment: {type(json_input)}")
 
     normalized: Dict[str, list] = {
-        "patients": [], "doctors": [], "nurses": [], "beds": [], "equipment": []
+        "patients": [], "doctors": [], "nurses": [], "beds": [], "equipment": [], "rooms": []
     }
     for p in data.get("patients", []):
         p_copy = dict(p)
@@ -959,6 +1030,8 @@ def load_environment(
         normalized["beds"].append(bed_from_dict(b_copy))
     for e in data.get("equipment", []):
         normalized["equipment"].append(equipment_from_dict(e))
+    for r in data.get("rooms", []):
+        normalized["rooms"].append(room_from_dict(r))
 
     return load_scenario_into_env(normalized, env=env, kb=kb)
 
@@ -984,6 +1057,8 @@ def load_scenario_into_env(
         env.add_bed(b);       kb.add_entity(b)
     for e in entities.get("equipment", []):
         env.add_equipment(e); kb.add_entity(e)
+    for r in entities.get("rooms", []):
+        env.add_room(r);      kb.add_entity(r)
 
     return env, kb
 

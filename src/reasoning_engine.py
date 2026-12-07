@@ -438,7 +438,7 @@ class InferenceEngine:
         goal_resolved = apply_substitution(goal, subst)
 
         # Built-in comparison predicates: GE(a, b), LT(a, b)
-        if goal_resolved.name in ("GE", "LT") and len(goal_resolved.args) == 2:
+        if goal_resolved.name in ("GE", "LT", "ProbAboveThreshold") and len(goal_resolved.args) == 2:
             if self._eval_comparison(goal_resolved):
                 trace.append(InferenceStep(
                     rule_name=f"BUILTIN_{goal_resolved.name}",
@@ -569,7 +569,7 @@ class InferenceEngine:
         visited = visited | {goal_key}
 
         # Built-in comparison predicates: GE(a, b), LT(a, b)
-        if goal.name in ("GE", "LT") and len(goal.args) == 2:
+        if goal.name in ("GE", "LT", "ProbAboveThreshold") and len(goal.args) == 2:
             if self._eval_comparison(goal):
                 trace.append(InferenceStep(
                     rule_name=f"RESOLVE_{goal.name}",
@@ -663,7 +663,7 @@ class InferenceEngine:
             return False
         try:
             va, vb = float(a.name), float(b.name)
-            if term.name == "GE":
+            if term.name in ("GE", "ProbAboveThreshold"):
                 return va >= vb
             if term.name == "LT":
                 return va < vb
@@ -687,7 +687,7 @@ class InferenceEngine:
         first, rest = antecedents[0], antecedents[1:]
 
         # Built-in comparison evaluation (GE, LT)
-        if first.name in ("GE", "LT") and len(first.args) == 2:
+        if first.name in ("GE", "LT", "ProbAboveThreshold") and len(first.args) == 2:
             if self._eval_comparison(first):
                 return self._match_antecedents(rest, facts)
             return []
