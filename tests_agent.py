@@ -168,6 +168,118 @@ class TestPlannerAndSearch(unittest.TestCase):
         self.assertNotEqual(relaxed.assignments()["P1"]["bed"], "ICU1")
 
 
+class TablePredictor:
+    """Test predictor whose outputs are set per patient by the test."""
+
+    def __init__(self, table):
+        self.table = table          # pid -> (ml, dl)
+        self._pid = None
+
+    def predict_ml(self, features):
+        self._pid = features.get("id")
+        return self.table[self._pid][0]
+
+    def predict_dl(self, history):  # called right after predict_ml for the same patient
+        return self.table[self._pid][1]
+
+
+class TestExecutionAndReplanning(unittest.TestCase):
+    """Task 5: execution, change detection, replanning."""
+
+    def test_execution_updates_environment_and_kb(self):
+        agent = mock_agent("scenario1_full")
+        agent.decide()
+        first = agent.execute_step()
+        self.assertEqual(str(first), "AssignDoctor(P1, D1)")
+        self.assertEqual(agent.env.patient_doctor_assignments["P1"], "D1")
+        self.assertFalse(agent.env.doctors["D1"].available)
+        self.assertTrue(agent.kb.query("AssignedDoctor", arg0="P1"))
+        for _ in range(5):
+            agent.execute_step()
+        self.assertIn("InICU(P1,ICU1)", agent.progress_facts)
+        self.assertIn("ReEvaluated(P1)", agent.progress_facts)
+
+    def test_event_makes_plan_obsolete(self):
+        agent = mock_agent("scenario1_full")
+        agent.decide()
+        agent.execute_step()
+        agent.perceive({"tick": 1, "type": "RESOURCE_UNAVAILABLE", "resource_id": "ICU1"})
+        self.assertEqual(agent.plan_status, "OBSOLETE")
+        self.assertEqual(agent.plan_queue, [])
+        self.assertIsNone(agent.execute_step())         # never continue an obsolete plan
+        self.assertTrue(any("ReserveICUBed(P1, ICU1)" in r for r in agent.obsolete_reasons))
+        v2 = agent.decide()
+        self.assertEqual(v2.status, "OK")
+        self.assertTrue(v2.detected)
+        self.assertNotEqual(v2.allocation["P1"].get("bed"), "ICU1")
+        self.assertEqual(v2.allocation["P1"]["doctor"], "D1")     # kept: already executed
+        self.assertNotIn("AssignDoctor(P1, D1)", v2.plan)
+
+    def test_execution_checks_preconditions_now(self):
+        agent = mock_agent("scenario1_full")
+        agent.decide()
+        agent.execute_step()                    # AssignDoctor(P1, D1)
+        agent.env.beds["ICU1"].available = False   # changed behind the agent's back
+        self.assertIsNone(agent.execute_step())
+        self.assertEqual(agent.plan_status, "OBSOLETE")
+
+    def _contention(self, transfer_done):
+        crit = lambda p: ("Critical", p)
+        table = {"P1": (crit(0.85), crit(0.85)), "P2": (("Low", 0.9), ("Low", 0.9)),
+                 "P3": (("Low", 0.9), ("Low", 0.9))}
+        agent = Agent(load("scenario1_full"), predictor=TablePredictor(table))
+        agent.decide()
+        steps = 4 if transfer_done else 2       # ... ReserveICUBed (2) / TransferToICU (4)
+        for _ in range(steps):
+            agent.execute_step()
+        table["P2"] = (crit(0.97), crit(0.97))
+        agent.perceive({"tick": 1, "type": "VITALS_UPDATE", "patient_id": "P2",
+                        "vitals": {"systolic_bp": 80, "spo2": 85}})
+        return agent.decide()
+
+    def test_higher_score_takes_reserved_icu_before_transfer(self):
+        v2 = self._contention(transfer_done=False)
+        self.assertEqual(v2.allocation["P2"]["bed"], "ICU1")
+        self.assertNotEqual(v2.allocation["P1"]["bed"], "ICU1")
+
+    def test_transferred_patient_keeps_icu(self):
+        v2 = self._contention(transfer_done=True)
+        self.assertEqual(v2.allocation["P1"]["bed"], "ICU1")
+        self.assertNotEqual(v2.allocation["P2"].get("bed"), "ICU1")
+
+
+class TestRunScenario(unittest.TestCase):
+    """Task 6 with mocks."""
+
+    def test_full_scenario_runs_to_completion(self):
+        report = mock_agent("scenario1_full").run_scenario()
+        self.assertEqual(report["plan_status"], "DONE")
+        self.assertEqual(len(report["decisions"]), 1)
+        self.assertIn("ReEvaluated(P1)", report["progress"])
+        json.dumps(report)
+
+    def test_dynamic_scenarios_produce_v2(self):
+        for name in ("scenario2_icu_unavailable", "scenario3_deterioration"):
+            report = mock_agent(name).run_scenario()
+            kinds = [item["kind"] for item in report["timeline"]]
+            self.assertEqual(len(report["decisions"]), 2, name)
+            self.assertLess(kinds.index("obsolete"), max(
+                i for i, k in enumerate(kinds) if k == "decision"))
+            self.assertEqual(report["plan_status"], "DONE", name)
+
+    def test_cli(self):
+        import contextlib
+        import io
+        import main
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main.main(["run", str(SCENARIOS / "scenario2_icu_unavailable.json"),
+                              "--mock"])
+        self.assertEqual(code, 0)
+        self.assertIn("DECISION v2", out.getvalue())
+        self.assertIn("UCS vs A*", out.getvalue())
+
+
 @unittest.skipUnless(HAS_MODELS, "torch / scikit-learn not installed")
 class TestScenariosWithRealModels(unittest.TestCase):
     """Guide section 4 with the trained M2 models."""
@@ -211,6 +323,14 @@ class TestScenariosWithRealModels(unittest.TestCase):
         self.assertEqual(v2.allocation[winner]["bed"], "ICU1")
         self.assertNotEqual(v2.allocation[loser]["bed"], "ICU1")
         self.assertTrue(v2.plan_valid)
+
+    def test_run_scenario_dynamic_icu(self):
+        report = Agent(load("scenario2_icu_unavailable")).run_scenario()
+        self.assertEqual(len(report["decisions"]), 2)
+        self.assertEqual(report["plan_status"], "DONE")
+        self.assertTrue(any("ReserveICUBed(P1, ICU1)" in r
+                            for r in report["decisions"][1]["detected"]))
+        self.assertNotIn("ICU1", report["final_assignments"]["beds"].values())
 
 
 if __name__ == "__main__":

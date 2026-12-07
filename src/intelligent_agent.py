@@ -4,11 +4,22 @@ Block 6 (M4): integrated intelligent agent
 One agent whose AI techniques cooperate; no component decides alone.
 
     perceive(event)  structured information -> environment + KB facts (Block 1)
+                     + change detection: the current plan becomes OBSOLETE
     decide()         ML / DL predictions        -> ML_Risk, DL_Risk facts (Block 3)
                      forward chaining + resolution -> needs of each patient (Block 2)
                      UCS and A* on the needs       -> resource allocation (Block 4)
                      STRIPS planner + validation   -> ordered action plan (Block 5)
                      -> versioned Decision + trace of every step
+    execute_step()   next plan action, checked against the CURRENT state first
+    run_scenario()   tick loop: events -> detection -> new decision -> execution
+
+Dynamic rules
+    * Any event makes the running plan obsolete: it is dropped, never continued,
+      and a new decision is computed (a new measurement re-runs ML / DL).
+    * Before a new search, bed and room reservations whose patient has not been
+      transferred yet are reopened, so that two critical patients can compete
+      for the ICU: the higher learned Critical probability wins (guide 4.3).
+      Doctors already assigned and patients already transferred are kept.
 
 Educational simulation only: no real diagnosis or treatment, no LLM.
 
@@ -38,9 +49,11 @@ for _p in (str(_SRC.parent), str(_SRC)):
 from src.knowledge_base import (  # noqa: E402
     Fact, KnowledgeBase, EnvironmentState, load_environment,
 )
-from src.reasoning_engine import forward_chain, get_requirements, resolve  # noqa: E402
+from src.reasoning_engine import (  # noqa: E402
+    InferenceEngine, forward_chain, get_requirements, resolve,
+)
 from search.search_engine import search as search_allocation  # noqa: E402
-from planning.planner import plan as make_plan  # noqa: E402
+from planning.planner import build_initial_state, plan as make_plan  # noqa: E402
 from planning.plan_validator import validate_plan  # noqa: E402
 
 
@@ -76,6 +89,8 @@ class Decision:
     plan_valid: bool = False
     status: str = "OK"
     error: Optional[str] = None
+    detected: List[str] = field(default_factory=list)        # why v(n-1) became obsolete
+    changes: List[str] = field(default_factory=list)         # what changed vs v(n-1)
 
     # objects kept for the execution step (not serialised)
     search_result: Any = None
@@ -95,6 +110,8 @@ class Decision:
             lines.append(f"  {pid} [{self.requirements[pid].get('risk_level')}] -> {got}")
         for item in self.compromises:
             lines.append(f"  ! {item}")
+        for item in self.changes:
+            lines.append(f"  ~ {item}")
         if self.plan:
             lines.append("  plan: " + " -> ".join(self.plan))
         if self.error:
@@ -146,20 +163,24 @@ class Agent:
             "environment" key.
         predictor: object with predict_ml / predict_dl (default: trained M2 models).
         """
-        data = self._read_json(environment)
-        data = data.get("environment", data)
-
-        self.raw_patients: Dict[str, Dict[str, Any]] = {}
-        for p in data.get("patients", []):
-            self.raw_patients[self._pid(p)] = copy.deepcopy(p)
-
-        self.env, self.kb = load_environment(data)
         self.predictor = predictor if predictor is not None else M2Predictor()
         self.searcher = searcher
         self.planner = planner
         self.algo = algo
         self.compare_algorithms = compare_algorithms
         self.verbose = verbose
+        self._load(self._read_json(environment))
+
+    def _load(self, scenario: Dict[str, Any]) -> None:
+        """(Re)initialise the agent from a scenario or a bare environment."""
+        self.scenario = scenario
+        data = scenario.get("environment", scenario)
+
+        self.raw_patients: Dict[str, Dict[str, Any]] = {}
+        for p in data.get("patients", []):
+            self.raw_patients[self._pid(p)] = copy.deepcopy(p)
+
+        self.env, self.kb = load_environment(data)
 
         self.tick = 0
         self.version = 0
@@ -168,8 +189,14 @@ class Agent:
         self.predictions: Dict[str, Dict[str, Optional[Tuple[str, float]]]] = {}
         self.stale_patients: Set[str] = set(self.raw_patients)   # need ML/DL
         self.pending_changes: List[str] = ["initial information"]
-        # STRIPS facts reached by executed actions (filled by the execution step)
-        self.progress_facts: Set[str] = set()
+        # Execution state
+        self.progress_facts: Set[str] = set()   # STRIPS facts reached by executed actions
+        self.plan_queue: List[Any] = []         # remaining actions of the current plan
+        self.stale_plan: List[Any] = []         # actions of the last obsolete plan
+        self.plan_status = "NONE"               # NONE | ACTIVE | OBSOLETE | DONE | FAILED
+        self.obsolete_reasons: List[str] = []
+        self.executed: List[Dict[str, Any]] = []
+        self.timeline: List[Dict[str, Any]] = []
 
         self._log("Interface", f"environment loaded: {self.env}", {"facts": len(self.kb)})
 
@@ -229,7 +256,55 @@ class Agent:
         self.pending_changes.extend(changes)
         for change in changes:
             self._log("Interface", change, {"event": event})
+            self._event("event", change)
+        self._detect_obsolete_plan(changes)
         return changes
+
+    # ------------------------------------------------------------------
+    # Change detection
+    # ------------------------------------------------------------------
+
+    def current_state(self) -> Set[str]:
+        """STRIPS view of the world now: environment + facts reached by execution."""
+        reqs = self.current_decision.requirements if self.current_decision else {}
+        return build_initial_state(self.env, reqs) | self.progress_facts
+
+    def _detect_obsolete_plan(self, changes: List[str]) -> None:
+        """A plan built on outdated information is never continued."""
+        if self.plan_status == "ACTIVE":
+            actions = self.plan_queue
+        elif self.plan_status == "OBSOLETE":      # several events in the same tick
+            actions = self.stale_plan
+        else:
+            return
+        reasons = []
+        state = self.current_state()
+        for action in actions:                    # first broken precondition, if any
+            if action.add_effects <= state:
+                continue
+            if not action.is_applicable(state):
+                missing = ", ".join(sorted(action.preconditions - state))
+                reasons.append(f"precondition of {action} is now false ({missing})")
+                break
+            state = action.apply(state)
+        reasons += [f"new information: {c}" for c in changes]
+        if self.plan_status == "OBSOLETE":
+            self.obsolete_reasons.extend(r for r in reasons if r not in self.obsolete_reasons)
+            self._log("Detection", "additional reasons", reasons)
+            self._event("obsolete", "; ".join(reasons))
+            return
+        self._mark_obsolete(reasons)
+
+    def _mark_obsolete(self, reasons: List[str]) -> None:
+        version = self.current_decision.version if self.current_decision else 0
+        self.plan_status = "OBSOLETE"
+        self.obsolete_reasons.extend(reasons)
+        dropped = [str(a) for a in self.plan_queue]
+        self.stale_plan = list(self.plan_queue)
+        self.plan_queue = []
+        self._log("Detection", f"plan v{version} obsolete, {len(dropped)} actions dropped",
+                  {"reasons": reasons, "dropped": dropped})
+        self._event("obsolete", f"plan v{version} obsolete: " + "; ".join(reasons))
 
     def _new_patient(self, patient: Dict[str, Any]) -> List[str]:
         pid = self._pid(patient)
@@ -318,7 +393,11 @@ class Agent:
     def decide(self) -> Decision:
         """Run the whole chain on the current state and return a new decision."""
         decision = Decision(version=self.version + 1, tick=self.tick,
-                            trigger=list(self.pending_changes) or ["re-evaluation"])
+                            trigger=list(self.pending_changes) or ["re-evaluation"],
+                            detected=list(self.obsolete_reasons))
+        self.obsolete_reasons = []
+        if self.decisions:
+            self._reopen_reservations()
 
         # ---- Block 3: ML / DL (only patients whose data changed) ---------
         self._predict(decision)
@@ -334,7 +413,7 @@ class Agent:
         decision.requirements = get_requirements(self.kb)
         for pid, req in decision.requirements.items():
             if req.get("icu"):
-                proof = resolve(self.kb, f"RequiresICU({pid})")
+                proof = self.prove(f"RequiresICU({pid})")
                 decision.proofs[f"RequiresICU({pid})"] = {
                     "proved": proof.proved, "steps": len(proof.trace),
                     "trace": [str(s) for s in proof.trace]}
@@ -351,7 +430,9 @@ class Agent:
         if not result.success:
             return self._fail(decision, "NO_ALLOCATION", "no valid allocation found")
         decision.search_result = result
-        decision.allocation = result.assignments()
+        decision.allocation = self._held_resources()
+        for pid, res in result.assignments().items():
+            decision.allocation.setdefault(pid, {}).update(res)
         decision.deferred = list(result.deferred)
         decision.compromises = self._compromises(result)
         self._log("Search", f"{result.algorithm}: allocation chosen (cost {result.total_cost:.2f})",
@@ -373,6 +454,44 @@ class Agent:
         self._log("Planning", f"valid plan of {len(actions)} actions", decision.plan)
 
         return self._commit(decision)
+
+    def _held_resources(self) -> Dict[str, Dict[str, str]]:
+        held: Dict[str, Dict[str, str]] = {}
+        for key, mapping in (("doctor", self.env.patient_doctor_assignments),
+                             ("bed", self.env.patient_bed_assignments),
+                             ("room", self.env.patient_room_assignments)):
+            for pid, rid in mapping.items():
+                held.setdefault(pid, {})[key] = rid
+        return held
+
+    def prove(self, query: str):
+        """Resolution from observed and learned facts only (derived facts left
+        out), so the proof goes through the rules: RequiresICU <- CriticalRisk
+        <- DL_Risk / ML_Risk, like the example of the guide."""
+        base = [f for f, src in self.kb.get_facts_with_sources() if src != "rule"]
+        return resolve(InferenceEngine().facts_from_kb(base), query)
+
+    def _reopen_reservations(self) -> None:
+        """Reservations not yet used by a transfer go back to the pool (guide 4.3)."""
+        for pid, bed_id in list(self.env.patient_bed_assignments.items()):
+            if f"InBed({pid},{bed_id})" in self.progress_facts:
+                continue
+            bed = self.env.beds[bed_id]
+            del self.env.patient_bed_assignments[pid]
+            self.env.patients[pid].assigned_bed = None
+            bed.available, bed.assigned_patient = True, None
+            self.kb.retract("AssignedBed", arg0=pid)
+            self.kb.add_fact(Fact("Available", bed_id), source="agent")
+            self._log("Agent", f"reservation {bed_id} of {pid} reopened (no transfer yet)")
+        for pid, room_id in list(self.env.patient_room_assignments.items()):
+            if f"Examined({pid})" in self.progress_facts:
+                continue
+            room = self.env.rooms[room_id]
+            del self.env.patient_room_assignments[pid]
+            room.available, room.assigned_patient = True, None
+            self.kb.retract("AssignedRoom", arg0=pid)
+            self.kb.add_fact(Fact("Available", room_id), source="agent")
+            self._log("Agent", f"room {room_id} of {pid} reopened (not examined yet)")
 
     def _predict(self, decision: Decision) -> None:
         for pid in sorted(self.stale_patients):
@@ -448,15 +567,156 @@ class Agent:
         return self._commit(decision)
 
     def _commit(self, decision: Decision) -> Decision:
+        previous = self.current_decision
+        if previous is not None:
+            decision.changes = self._diff(previous, decision)
         self.version = decision.version
         self.decisions.append(decision)
         self.pending_changes = []
-        self._log("Agent", f"decision v{decision.version} ({decision.status})")
+        if decision.status == "OK":
+            self.plan_queue = list(decision.plan_actions)
+            self.plan_status = "ACTIVE" if self.plan_queue else "DONE"
+        else:
+            self.plan_queue, self.plan_status = [], "FAILED"
+        self._log("Agent", f"decision v{decision.version} ({decision.status})",
+                  {"changes": decision.changes})
+        self._event("decision", decision.summary(), decision.version)
         return decision
+
+    @staticmethod
+    def _diff(old: Decision, new: Decision) -> List[str]:
+        out = []
+        for pid in sorted(set(old.requirements) | set(new.requirements)):
+            a = old.requirements.get(pid, {}).get("risk_level")
+            b = new.requirements.get(pid, {}).get("risk_level")
+            if a is None:
+                out.append(f"{pid} is new ({b})")
+            elif a != b:
+                out.append(f"{pid} risk {a} -> {b}")
+        for pid in sorted(set(old.allocation) | set(new.allocation)):
+            a, b = old.allocation.get(pid, {}), new.allocation.get(pid, {})
+            if a != b and pid in old.requirements:
+                fmt = lambda r: ", ".join(f"{k}={v}" for k, v in sorted(r.items())) or "nothing"
+                out.append(f"{pid} allocation {fmt(a)} -> {fmt(b)}")
+        return out
+
+    # ------------------------------------------------------------------
+    # Execution
+    # ------------------------------------------------------------------
+
+    def execute_step(self) -> Optional[Any]:
+        """Execute the next plan action if its preconditions hold NOW."""
+        if self.plan_status != "ACTIVE" or not self.plan_queue:
+            return None
+        action = self.plan_queue[0]
+        state = self.current_state()
+        if action.add_effects <= state:            # already true: nothing to do
+            self.plan_queue.pop(0)
+            return self.execute_step()
+        if not action.is_applicable(state):
+            missing = ", ".join(sorted(action.preconditions - state))
+            self._mark_obsolete([f"cannot execute {action}: missing {missing}"])
+            return None
+        self._apply(action)
+        self.plan_queue.pop(0)
+        version = self.current_decision.version
+        self.executed.append({"tick": self.tick, "version": version, "action": str(action)})
+        self._log("Execution", f"{action}")
+        self._event("execute", str(action), version)
+        if not self.plan_queue:
+            self.plan_status = "DONE"
+            self._log("Execution", f"plan v{version} completed")
+        return action
+
+    def _apply(self, action) -> None:
+        """Update the environment and the KB with the effects of one action."""
+        name, params = action.name, action.parameters
+        if name == "AssignDoctor":
+            pid, did = params
+            self.env.assign_doctor_to_patient(pid, did)
+            self.kb.retract("Available", arg0=did)
+            self.kb.retract("PatientWaiting", arg0=pid)
+            self.kb.retract("Status", arg0=pid)
+            self.kb.add_fact(Fact("Status", pid, "UNDER_TREATMENT"), source="agent")
+            self.kb.add_fact(Fact("AssignedDoctor", pid, did), source="agent")
+        elif name in ("ReserveICUBed", "ReserveERBed"):
+            pid, bid = params
+            self.env.assign_bed_to_patient(pid, bid)
+            self.kb.retract("Available", arg0=bid)
+            self.kb.add_fact(Fact("AssignedBed", pid, bid), source="agent")
+        elif name == "AssignExamRoom":
+            pid, rid = params
+            self.env.assign_room_to_patient(pid, rid)
+            self.kb.retract("Available", arg0=rid)
+            self.kb.add_fact(Fact("AssignedRoom", pid, rid), source="agent")
+        else:
+            # care actions: their effects are progress facts
+            self.progress_facts -= set(action.delete_effects)
+            self.progress_facts |= set(action.add_effects)
+            for text in action.add_effects:
+                pred, args = text[:-1].split("(", 1)
+                self.kb.add_fact(Fact(pred, *[a.strip() for a in args.split(",")]),
+                                 source="agent")
+
+    # ------------------------------------------------------------------
+    # Scenario loop
+    # ------------------------------------------------------------------
+
+    def _event(self, kind: str, text: str, version: Optional[int] = None) -> None:
+        self.timeline.append({"tick": self.tick, "kind": kind, "text": text,
+                              "version": version})
+
+    def run_scenario(self, path: Any = None, actions_per_tick: int = 1,
+                     max_ticks: int = 100) -> Dict[str, Any]:
+        """
+        Replay a scenario tick by tick:
+            events of the tick -> perceive (+ detection) -> decide if anything changed
+            -> execute `actions_per_tick` actions of the current plan.
+        Stops when the plan is finished (or failed) and no event is left.
+        """
+        if path is not None:
+            self._load(self._read_json(path))
+        events: Dict[int, List[Dict[str, Any]]] = {}
+        for event in self.scenario.get("events", []):
+            events.setdefault(int(event.get("tick", 0)), []).append(event)
+        last_event = max(events) if events else 0
+
+        for tick in range(0, max_ticks + 1):
+            self.tick = tick
+            for event in events.get(tick, []):
+                self.perceive(event)
+            if tick == 0 or events.get(tick):
+                self.decide()
+            for _ in range(actions_per_tick):
+                if self.plan_status == "OBSOLETE":   # broken while executing
+                    self.decide()
+                if self.execute_step() is None and self.plan_status != "OBSOLETE":
+                    break
+            if tick >= last_event and self.plan_status in ("DONE", "FAILED", "NONE"):
+                break
+        return self.report()
+
+    def report(self) -> Dict[str, Any]:
+        """Everything the interface / the report needs, JSON-serialisable."""
+        return {
+            "scenario": self.scenario.get("name", ""),
+            "final_tick": self.tick,
+            "plan_status": self.plan_status,
+            "decisions": [d.to_dict() for d in self.decisions],
+            "executed": list(self.executed),
+            "timeline": list(self.timeline),
+            "final_assignments": {
+                "doctors": dict(self.env.patient_doctor_assignments),
+                "beds": dict(self.env.patient_bed_assignments),
+                "rooms": dict(self.env.patient_room_assignments),
+            },
+            "progress": sorted(self.progress_facts),
+        }
 
 
 if __name__ == "__main__":
     scenario = sys.argv[1] if len(sys.argv) > 1 else str(
         _SRC.parent / "data" / "scenarios" / "scenario1_full.json")
-    agent = Agent(scenario)
-    print(agent.decide().summary())
+    result = Agent(scenario).run_scenario()
+    for item in result["timeline"]:
+        print(f"[t={item['tick']}] {item['kind']:<8} {item['text']}")
