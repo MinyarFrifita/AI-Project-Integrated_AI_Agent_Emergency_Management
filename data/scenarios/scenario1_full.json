@@ -1,0 +1,178 @@
+{
+  "name": "Scenario 1 - complete scenario (guide 4.1)",
+  "description": "3 patients, 2 doctors, 1 ICU bed, 2 ER beds, 1 exam room. Information -> prediction -> reasoning -> allocation -> plan.",
+  "expected": "P1 -> D1 + ICU1 ; P2 -> D2 + EB1 ; P3 -> R1",
+  "environment": {
+    "doctors": [
+      {
+        "id": "D1",
+        "specialty": "Cardiology"
+      },
+      {
+        "id": "D2",
+        "specialty": "General"
+      }
+    ],
+    "beds": [
+      {
+        "id": "ICU1",
+        "type": "ICU"
+      },
+      {
+        "id": "EB1",
+        "type": "ER"
+      },
+      {
+        "id": "EB2",
+        "type": "ER"
+      }
+    ],
+    "rooms": [
+      {
+        "id": "R1"
+      }
+    ],
+    "patients": [
+      {
+        "id": "P1",
+        "age": 72,
+        "vitals": {
+          "heart_rate": 125,
+          "systolic_bp": 85,
+          "spo2": 88,
+          "temperature": 39.0,
+          "resp_rate": 26
+        },
+        "symptoms": [
+          "ChestPain",
+          "ShortnessOfBreath"
+        ],
+        "history": [
+          {
+            "t": 1,
+            "heart_rate": 105,
+            "systolic_bp": 110,
+            "spo2": 95
+          },
+          {
+            "t": 2,
+            "heart_rate": 112,
+            "systolic_bp": 104,
+            "spo2": 93
+          },
+          {
+            "t": 3,
+            "heart_rate": 120,
+            "systolic_bp": 96,
+            "spo2": 91
+          },
+          {
+            "t": 4,
+            "heart_rate": 126,
+            "systolic_bp": 90,
+            "spo2": 89
+          },
+          {
+            "t": 5,
+            "heart_rate": 132,
+            "systolic_bp": 84,
+            "spo2": 87
+          }
+        ]
+      },
+      {
+        "id": "P2",
+        "age": 45,
+        "vitals": {
+          "heart_rate": 95,
+          "systolic_bp": 125,
+          "spo2": 96,
+          "temperature": 38.2,
+          "resp_rate": 18
+        },
+        "symptoms": [
+          "Fever"
+        ],
+        "history": [
+          {
+            "t": 1,
+            "heart_rate": 92,
+            "systolic_bp": 125,
+            "spo2": 96
+          },
+          {
+            "t": 2,
+            "heart_rate": 93,
+            "systolic_bp": 125,
+            "spo2": 96
+          },
+          {
+            "t": 3,
+            "heart_rate": 94,
+            "systolic_bp": 125,
+            "spo2": 96
+          },
+          {
+            "t": 4,
+            "heart_rate": 94,
+            "systolic_bp": 125,
+            "spo2": 96
+          },
+          {
+            "t": 5,
+            "heart_rate": 95,
+            "systolic_bp": 125,
+            "spo2": 96
+          }
+        ]
+      },
+      {
+        "id": "P3",
+        "age": 30,
+        "vitals": {
+          "heart_rate": 78,
+          "systolic_bp": 120,
+          "spo2": 98,
+          "temperature": 37.0,
+          "resp_rate": 15
+        },
+        "symptoms": [
+          "AbdominalPain"
+        ],
+        "history": [
+          {
+            "t": 1,
+            "heart_rate": 78,
+            "systolic_bp": 120,
+            "spo2": 98
+          },
+          {
+            "t": 2,
+            "heart_rate": 78,
+            "systolic_bp": 120,
+            "spo2": 98
+          },
+          {
+            "t": 3,
+            "heart_rate": 78,
+            "systolic_bp": 120,
+            "spo2": 98
+          },
+          {
+            "t": 4,
+            "heart_rate": 78,
+            "systolic_bp": 120,
+            "spo2": 98
+          },
+          {
+            "t": 5,
+            "heart_rate": 78,
+            "systolic_bp": 120,
+            "spo2": 98
+          }
+        ]
+      }
+    ]
+  },
+  "events": []
+}

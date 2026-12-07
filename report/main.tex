@@ -95,7 +95,7 @@ Academic Year 2026--2027
 \begin{abstract}
 \noindent
 We design and implement an integrated intelligent agent that assists decision-making in a simulated hospital emergency department. Rather than treating Artificial Intelligence techniques as isolated exercises, the system demonstrates how symbolic and sub-symbolic methods cooperate within a single rational agent: First-Order Logic (FOL) knowledge representation and provenance tracking (\textbf{Block~1}), Robinson unification, forward chaining, and resolution refutation (\textbf{Block~2}), tabular Machine Learning and temporal Deep Learning risk prediction (\textbf{Block~3}), Uniform Cost Search and $A^*$ resource allocation (\textbf{Block~4}), STRIPS action planning (\textbf{Block~5}), and dynamic re-planning when the environment changes (\textbf{Block~6}). The system is strictly an educational simulation and decision-support prototype; it does not provide real medical diagnoses or treatments and does not use a Large Language Model (LLM).\\[0.3em]
-\todo{M4}{complete this abstract with the key end-to-end experimental results once all blocks are integrated.}
+On the three reference scenarios of the project guide, the integrated agent allocates the single ICU bed to the critical patient, produces and executes a validated 11-action plan, and adapts within the same time step when the environment changes: a new critical patient arriving together with an ICU failure, or the deterioration of a stable patient detected by the temporal model. $A^*$ always returns the same optimal allocation as Uniform Cost Search while exploring 1.8 to 4.7 times fewer states.
 \end{abstract}
 
 \tableofcontents
@@ -115,7 +115,9 @@ In a hospital emergency department, patients arrive continuously with varying sy
 \textbf{Guiding Principle.} No single AI component decides alone. Machine Learning and Deep Learning provide statistical evidence from patient data; the Knowledge Base and Reasoning Engine interpret this evidence with formal medical rules; Search selects an optimal conflict-free resource allocation; Planning generates a valid ordered action sequence; and the Agent continuously monitors the environment to re-plan whenever conditions change.
 
 \subsection{Motivation and Scope}
-\todo{M4}{summarize why this emergency-triage case study is suited for multi-technique AI cooperation and state the educational simulation disclaimer.}
+Emergency triage is a natural case study for cooperation between AI techniques because no single technique covers the whole problem. Vital signs and their evolution are noisy numerical data, best interpreted by learned models; clinical knowledge is naturally expressed as explicit rules whose conclusions must be explainable; allocating scarce, typed resources without conflicts is a combinatorial optimisation problem; turning an allocation into care requires actions in a valid order; and the situation changes continuously, so every decision may become obsolete. Each of these sub-problems maps onto one block of the course, and the agent is only useful if their outputs are chained correctly.
+
+\textbf{Disclaimer.} The system is an educational simulation and decision-support prototype built on synthetic data. It does not produce real medical diagnoses, treatments or recommendations and does not use any Large Language Model.
 
 \subsection{Report Organization}
 This report is structured around the six project blocks: Knowledge Representation (Section~\ref{sec:block1}), Logical Reasoning (Section~\ref{sec:block2}), System Architecture and Public Contracts (Section~\ref{sec:archi}), Machine Learning and Deep Learning (Section~\ref{sec:block3}), Search and Resource Allocation (Section~\ref{sec:block4}), STRIPS Planning (Section~\ref{sec:block5}), Complete Integration and Dynamic Scenarios (Section~\ref{sec:block6}), and Limitations and Conclusion (Sections~\ref{sec:limits}--\ref{sec:conclusion}).
@@ -410,10 +412,48 @@ $A^*$ Search & \mesure & \mesure & \mesure & \mesure\\
 \textbf{Main Question:} \emph{Can all the Artificial Intelligence techniques cooperate to produce one intelligent agent capable of reasoning, learning, deciding, planning, and adapting to a changing environment?}
 
 \subsection{Agent Execution Loop and Structured Interface}
-\todo{M4}{describe the full Perceive $\rightarrow$ Learn $\rightarrow$ Reason $\rightarrow$ Search $\rightarrow$ Plan $\rightarrow$ Execute loop and the structured interface.}
+The agent is implemented in \texttt{src/intelligent\_agent.py} (class \texttt{Agent}) and exposes the three functions of the shared contract. Each run of the loop produces a \emph{versioned} \texttt{Decision} object (v1, v2, \dots) that stores everything the components produced, together with a step-by-step trace tagged by component (\texttt{Interface}, \texttt{ML/DL}, \texttt{Reasoning}, \texttt{Search}, \texttt{Planning}, \texttt{Execution}, \texttt{Detection}).
+
+\begin{enumerate}
+  \item \textbf{Perceive} (\texttt{Agent.perceive(event)}). A structured event (\texttt{NEW\_PATIENT}, \texttt{RESOURCE\_UNAVAILABLE}, \texttt{RESOURCE\_AVAILABLE}, \texttt{VITALS\_UPDATE}) updates the \texttt{EnvironmentState} and is converted into KB facts with source \texttt{user}. A resource that becomes unavailable is withdrawn from the patient holding it; new vital signs regenerate the patient's facts and threshold predicates.
+  \item \textbf{Learn} (Block~3). ML and DL are re-run only for patients whose data changed; their outputs enter the KB as \texttt{ML\_Risk(p,label,prob)} and \texttt{DL\_Risk(p,label,prob)} with sources \texttt{ML} and \texttt{DL}, one current prediction per patient.
+  \item \textbf{Reason} (Block~2). All facts with source \texttt{rule} are retracted and forward chaining recomputes the conclusions (\texttt{HighRisk}, \texttt{CriticalRisk}, \texttt{RequiresICU}, \dots). \texttt{RequiresICU(p)?} is proved by resolution from observed and learned facts only, so the proof goes through the rules. \texttt{get\_requirements(kb)} turns the conclusions into the needs handed to Search.
+  \item \textbf{Search} (Block~4). UCS and $A^*$ are both run on the same requirements; their cost, explored states and time are stored in the decision, and the $A^*$ allocation is kept.
+  \item \textbf{Plan} (Block~5). The STRIPS planner orders the care pathway of each patient (most urgent first) and \texttt{validate\_plan} re-simulates it before the decision is accepted.
+  \item \textbf{Execute}. \texttt{execute\_step()} executes one action per tick, after re-checking its preconditions against the \emph{current} state; its effects update the environment and the KB (source \texttt{agent}).
+  \item \textbf{Detect}. Any new event makes the running plan obsolete: it is dropped (never continued) and the agent reports why, including the first action whose precondition became false. The next \texttt{decide()} produces v$(n{+}1)$ and lists what changed compared with v$n$.
+\end{enumerate}
+
+\paragraph{Soft constraints and compromises.} With the hard constraints alone, a missing ICU bed or specialist makes the allocation problem unsolvable. The agent therefore asks Search to relax them when necessary, each relaxation having a cost: a General doctor for a missing specialist (+2), a monitored ER bed for an ICU patient ($4 + 4\,s_p$, where $s_p$ is the learned Critical probability) and waiting (penalty $50/20/8/5$ by priority $1$--$4$). Every relaxation is listed in the decision as a \emph{compromise}, so nothing is hidden from the user.
+
+\paragraph{Competition for the ICU (guide 4.3).} Before a new search, bed and room reservations whose patient has not yet been transferred are reopened. Because the fallback cost grows with $s_p$, the patient with the higher Critical probability (maximum of ML and DL) obtains the ICU bed; a patient already transferred keeps it.
+
+\paragraph{Structured interface.} \texttt{main.py} provides the interface. \texttt{run} replays a JSON scenario tick by tick and prints, for each decision, the contribution of each member (M2 predictions, M1 conclusions and proof, M1$\rightarrow$M3 requirements, M3 UCS/$A^*$ comparison, allocation and plan, M4 detection and changes). \texttt{interactive} is a console where each command becomes an event (\texttt{add-patient}, \texttt{unavailable ICU1}, \texttt{vitals P2 hr=130 sbp=82 spo2=86}) followed by an immediate new decision. \texttt{query} prints a resolution proof. The \texttt{--mock} option replaces the trained models by \texttt{src/mocks.py}.
 
 \subsection{End-to-End and Dynamic Scenarios}
-\todo{M4}{present the observed trace for: (1) the complete reference scenario (P1, P2, P3), (2) Dynamic Scenario 1 (P4 critical arrives and ICU1 becomes unavailable $\rightarrow$ plan invalidated and re-planned), and (3) Dynamic Scenario 2 (P2 vitals deteriorate $\rightarrow$ DL predicts Critical $\rightarrow$ contention resolved).}
+All results below were obtained with the trained M2 models (\texttt{python main.py run \dots}); the scenario files are in \texttt{data/scenarios/}. Resources: D1 (Cardiology), D2 (General), ICU1, EB1, EB2, exam room R1.
+
+\paragraph{Complete scenario (guide 4.1).} ML/DL: P1 Critical (0.93 / 0.89), P2 Medium (0.89 / 0.55), P3 Low (0.95 / 0.85). Reasoning derives \texttt{CriticalRisk(P1)}, \texttt{RequiresICU(P1)}, \texttt{RequiresUrgentEvaluation(P1)}, \texttt{NeedsSpecialty(P1, Cardiology)} and \texttt{ModerateRisk(P2)}; \texttt{RequiresICU(P1)?} is proved in 8 resolution steps. Search allocates P1~$\rightarrow$~D1~+~ICU1, P2~$\rightarrow$~D2~+~EB1, P3~$\rightarrow$~R1 (P3 waits for a doctor; D2 replaces the missing internal-medicine specialist). The 11-action plan starts with \texttt{AssignDoctor(P1,D1)} $\rightarrow$ \texttt{ReserveICUBed(P1,ICU1)} $\rightarrow$ \texttt{UrgentEvaluation(P1,D1)} $\rightarrow$ \texttt{TransferToICU(P1,ICU1)} $\rightarrow$ \texttt{StartMonitoring(P1)} $\rightarrow$ \texttt{ReEvaluate(P1,D1)} and is fully executed (11 actions, tick 10).
+
+\paragraph{Dynamic scenario 1: new critical patient and ICU unavailable (guide 4.2).} After \texttt{AssignDoctor(P1,D1)} has been executed, P4 arrives (ML 0.99 / DL 0.90 Critical) and ICU1 fails at tick 1. The agent reports that plan v1 is obsolete because the precondition \texttt{BedAvailable(ICU1)} of \texttt{ReserveICUBed(P1,ICU1)} is now false. Decision v2 keeps D1 for P1 (already assigned), places P1 and P4 in monitored ER beds (EB2, EB1), gives D2 to P4 and the exam room to P2; P2 and P3 wait. The 12 remaining actions are executed without further change.
+
+\paragraph{Dynamic scenario 2: deterioration of P2 (guide 4.3).} New measurements of P2 arrive at tick 1. ML/DL are re-run for P2 only and now predict Critical (0.79 / 0.91); reasoning derives \texttt{CriticalRisk(P2)} and \texttt{RequiresICU(P2)} (proof in 12 steps). P1 (0.93) and P2 (0.91) compete for ICU1: P1 keeps it and P2 receives the monitored ER bed EB1 with D2. The decision records the change \emph{P2 risk Moderate $\rightarrow$ Critical}.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Decision} & \textbf{Cost} & \textbf{UCS states} & \textbf{$A^*$ states} & \textbf{UCS (ms)} & \textbf{$A^*$ (ms)} & \textbf{Plan length}\\
+\midrule
+Scenario 4.1, v1 & 12.50 & 42 & 9 & 8.8 & 2.7 & 11\\
+Scenario 4.2, v2 & 35.68 & 20 & 11 & 5.1 & 2.7 & 12\\
+Scenario 4.3, v2 & 17.64 & 27 & 11 & 5.3 & 3.1 & 12\\
+\bottomrule
+\end{tabular}
+\caption{Search effort per decision (times measured on one laptop run; they vary between runs). UCS and $A^*$ always return the same optimal cost.}
+\end{table}
+
+These scenarios are also integration tests (\texttt{tests\_agent.py}, 26 tests): they check the allocations above, the plan order, the rejection of \texttt{TransferToICU} before \texttt{ReserveICUBed}, that an obsolete plan is never continued, and the ICU tie-break both before and after the transfer.
 
 % =====================================================================
 \section{System Limitations}\label{sec:limits}
@@ -422,13 +462,19 @@ $A^*$ Search & \mesure & \mesure & \mesure & \mesure\\
   \item \textbf{Educational Simulation Only:} Patient data, hospital capacity, and clinical rules are simplified models designed strictly for academic demonstration, not real clinical deployment.
   \item \textbf{Fixed Clinical Thresholds (Block~1):} Threshold predicates (\texttt{LowBloodPressure} $<90\text{ mmHg}$, $\text{SpO}_2 < 92\%$) use static cutoffs; borderline cases rely on Block~3 ML/DL probabilities.
   \item \todo{M2}{add dataset/model limitations (synthetic data, class imbalance, uncertainty).}
-  \item \todo{M4}{add integration/scalability limitations.}
+  \item \textbf{Scalability of Search (Block~4):} the state space grows exponentially with the number of patients and resources; slot ordering and $A^*$ keep the reference scenarios at a few dozen states, but a full department would need local search or a constraint solver.
+  \item \textbf{Simplified dynamics (Block~6):} time advances in discrete ticks with one plan action per tick, every event triggers a full new decision, and resources are never released (no discharge or end of treatment), so waiting patients are only served after a new event.
+  \item \textbf{Hand-tuned costs:} the costs of compromises (specialist substitution, monitored ER bed, waiting penalties) and the ICU tie-break are design choices, not values validated with clinicians.
 \end{itemize}
 
 % =====================================================================
 \section{Conclusion}\label{sec:conclusion}
 % =====================================================================
-\todo{M4}{summarize how all six blocks cooperate, key experimental takeaways, and future improvements.}
+The project delivers a single agent in which each technique contributes evidence or structure that the next one needs. The KB turns structured input into facts with provenance; ML and DL add learned risk facts; forward chaining and resolution turn observations and predictions into explainable needs; UCS and $A^*$ choose a conflict-free allocation; the STRIPS planner orders the actions that realise it; and the agent executes them while watching for changes. No component decides alone: for example, the ICU is reserved for P1 because the temporal model predicts deterioration, the rules derive \texttt{RequiresICU(P1)} from that evidence, and the search finds this assignment optimal.
+
+The experiments show three points. First, the learned components matter: in the third scenario the new decision is caused by the DL prediction on the vital-sign sequence. Second, the informed search pays off: $A^*$ is optimal like UCS and explores 1.8 to 4.7 times fewer states. Third, the dynamic loop is safe: a plan is never continued after an event, the broken precondition is reported, and the new decision explains every change and every compromise.
+
+Future work includes releasing resources at the end of care, partial replanning instead of a full new decision, learning the compromise costs from data, and a graphical interface on top of the existing command-line one.
 
 % =====================================================================
 \appendix
@@ -439,6 +485,11 @@ python tests.py                   # M1 unit tests (Blocks 1 & 2)
 python src/knowledge_base.py      # Block 1 self-test
 python src/reasoning_engine.py    # Block 2 unification, chaining & resolution demo
 python tests_m2.py                # M2 unit & bridge tests (Block 3)
+python tests_agent.py             # M4 integration tests (Block 6)
+python main.py run data/scenarios/scenario1_full.json
+python main.py run data/scenarios/scenario2_icu_unavailable.json
+python main.py run data/scenarios/scenario3_deterioration.json
+python main.py interactive data/scenarios/scenario1_full.json
 \end{lstlisting}
 
 \section{Work Distribution}
@@ -471,7 +522,7 @@ How do ML and DL predictions enter the symbolic KB? & M1/M2 & M2 injects \texttt
 Why is there a difference between ML and DL roles? & M2 & \todo{M2}{\dots}\\
 Why is your $A^*$ heuristic admissible? & M3 & \todo{M3}{\dots}\\
 How do Search and Planning differ? & M3 & \todo{M3}{\dots}\\
-How does the agent react when the environment changes? & M4 & \todo{M4}{\dots}\\
+How does the agent react when the environment changes? & M4 & Each event updates the environment and the KB and makes the running plan obsolete; the agent reports the broken precondition, re-runs ML/DL for changed patients, reasoning, search and planning, and publishes decision v$(n{+}1)$ with the list of changes. An obsolete plan is never continued.\\
 \bottomrule
 \end{tabularx}
 \caption{Expected oral defense questions and prepared answers.}
